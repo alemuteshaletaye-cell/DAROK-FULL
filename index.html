@@ -1207,14 +1207,19 @@ body {
     <button onclick="document.getElementById('waiter-menu').classList.toggle('hidden')" class="brand-gradient text-white font-extrabold text-sm px-4 py-3 rounded-full shadow-2xl">🔔 አስተናጋጅ</button>
   </div>
 
-  <!-- Staff PIN lock -->
+  <!-- Staff PIN & Google lock -->
   <div id="modal-pin" class="hidden fixed inset-0 z-[70] bg-emerald-950 flex items-center justify-center p-4">
     <div class="bg-white rounded-3xl p-6 w-full max-w-xs text-center space-y-3 shadow-2xl">
       <p class="text-3xl">🔐</p>
-      <h3 id="pin-title" class="font-extrabold text-emerald-950">የሰራተኛ PIN ያስገቡ</h3>
+      <h3 id="pin-title" class="font-extrabold text-emerald-950">የሰራተኛ መግቢያ (PIN / Google)</h3>
+      <p id="pin-hint" class="text-[11px] font-bold text-emerald-700"></p>
+      <input id="pin-code-input" type="password" inputmode="numeric" maxlength="8" placeholder="PIN (0000 / 1111 / 2222)" class="w-full text-center text-xl tracking-[.35em] rounded-xl py-2.5 bg-[#f7efe3] font-black" onkeydown="if(event.key==='Enter')submitStaffPin()" />
+      <button onclick="submitStaffPin()" class="w-full brand-gradient text-white font-extrabold py-2.5 rounded-xl shadow transition">🔓 በ PIN ግባ</button>
       <p id="pin-error" class="hidden text-xs font-bold text-red-600">❌ PIN ትክክል አይደለም</p>
-      <button onclick="googleSignIn()" class="w-full bg-[#f5ede0] hover:bg-[#ede1cf] text-emerald-950 font-extrabold py-2.5 rounded-xl transition">🔑 በ Google (Gmail) ግባ</button>
-      <button id="pin-cancel" onclick="cancelPin()" class="w-full text-xs font-bold text-gray-500">← ወደ ደንበኛ ሜኑ</button>
+      <div class="border-t pt-2.5 space-y-2">
+        <button onclick="googleSignIn()" class="w-full bg-[#f5ede0] hover:bg-[#ede1cf] text-emerald-950 font-extrabold py-2.5 rounded-xl transition text-xs">🔑 ወይም በ Google (Gmail) ግባ</button>
+        <button id="pin-cancel" onclick="cancelPin()" class="w-full text-xs font-bold text-gray-500 py-1">← ወደ ደንበኛ ሜኑ</button>
+      </div>
     </div>
   </div>
 
@@ -2294,17 +2299,42 @@ let dbRef = null;
 window._fbConnected = false;
 window._firebaseAuthError = null;
 window._lastSyncErr = null;
+window._serverSyncAvailable = false;
+window._wsConnected = false;
+window._serverSyncHealthy = false;
+window._lastServerSyncAt = 0;
 
 function updateSyncBadgeUi() {
   const dot = document.getElementById('sync-dot');
   const txt = document.getElementById('sync-text');
   if (!dot || !txt) return;
+  if (navigator.onLine === false) {
+    dot.className = 'w-2.5 h-2.5 rounded-full bg-red-500';
+    txt.textContent = 'Offline';
+    return;
+  }
+  if (window._serverSyncAvailable) {
+    if (window._wsConnected || (window._serverSyncHealthy && Date.now() - window._lastServerSyncAt < 25000)) {
+      dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+      txt.textContent = 'Live Cloud Sync';
+    } else if (window._lastSyncErr) {
+      dot.className = 'w-2.5 h-2.5 rounded-full bg-red-500';
+      txt.textContent = 'Sync Retry...';
+    } else {
+      dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse';
+      txt.textContent = 'Syncing...';
+    }
+    return;
+  }
   if (window._firebaseAuthError === 'ADMIN_ONLY_OPERATION') {
     dot.className = 'w-2.5 h-2.5 rounded-full bg-red-500';
     txt.textContent = 'Auth Blocked';
-  } else if (window._fbConnected) {
+  } else if (window._fbConnected && !window._lastSyncErr) {
     dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
     txt.textContent = 'Live Cloud Sync';
+  } else if (window._lastSyncErr) {
+    dot.className = 'w-2.5 h-2.5 rounded-full bg-red-500';
+    txt.textContent = 'Sync Blocked';
   } else {
     dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse';
     txt.textContent = 'Syncing...';
@@ -2767,14 +2797,17 @@ function persistCustomerLocalOrders() {
   if (typeof syncMode !== 'undefined' && syncMode !== 'customer') return;
   try {
     const active = (sharedState.orders || []).filter(o => o && o.status !== 'paid' && !_clearedCustomerOrders.has(o.id));
-    sessionStorage.setItem('darik_cust_orders', JSON.stringify({ ts: Date.now(), orders: active }));
+    const packed = JSON.stringify({ ts: Date.now(), orders: active });
+    try { sessionStorage.setItem('darik_cust_orders', packed); } catch (e) {}
+    try { localStorage.setItem('darik_cust_orders_v2', packed); } catch (e) {}
   } catch (e) {}
 }
 
 function loadCustomerLocalOrders() {
   try {
-    const raw = JSON.parse(sessionStorage.getItem('darik_cust_orders') || 'null');
-    if (!raw || !Array.isArray(raw.orders) || Date.now() - (raw.ts || 0) > 900000) return [];
+    const rawStr = localStorage.getItem('darik_cust_orders_v2') || sessionStorage.getItem('darik_cust_orders') || 'null';
+    const raw = JSON.parse(rawStr);
+    if (!raw || !Array.isArray(raw.orders) || Date.now() - (raw.ts || 0) > 7200000) return [];
     return raw.orders.filter(o => o && o.id && o.status !== 'paid' && !_clearedCustomerOrders.has(o.id));
   } catch (e) { return []; }
 }
@@ -2806,8 +2839,76 @@ function saveSharedState() {
     extraPrices: sharedState.extraPrices || {},
     paymentAccounts: getPaymentAccounts(),
     waiters: cleanWaiters,
+    avail: sharedState.avail || window._avail || {},
     lastUpdated: sharedState.lastUpdated
   };
+
+  if (window._serverSyncAvailable) {
+    if (isAnyStaff()) {
+      try { localStorage.setItem('darik_cafe_shared_v1', JSON.stringify(payload)); } catch (e) {}
+      cleanOrders.forEach(o => { if (o && o.id) seenOrderIds.add(o.id); });
+      cleanAlerts.forEach(a => { if (a && a.id) seenAlertIds.add(a.id); });
+      const canFullEdit = isStaffUser(authUser) || (typeof getActivePinStaffRole === 'function' && !!getActivePinStaffRole());
+      const body = {
+        fullEdit: canFullEdit,
+        orders: payload.orders,
+        alerts: payload.alerts,
+        ratings: payload.ratings,
+        waiters: payload.waiters,
+        hiddenItemIds: payload.hiddenItemIds,
+        houseSpecial: payload.houseSpecial,
+        itemImages: payload.itemImages,
+        deliveryFee: payload.deliveryFee,
+        extraPrices: payload.extraPrices,
+        paymentAccounts: payload.paymentAccounts,
+        pins: payload.pins,
+        avail: payload.avail
+      };
+      _staffTxChain = _staffTxChain.catch(() => {}).then(async () => {
+        try {
+          const resp = await fetch('/api/sync/staff-commit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+          });
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          const json = await resp.json();
+          window._serverSyncHealthy = true;
+          window._lastServerSyncAt = Date.now();
+          window._lastSyncErr = null;
+          updateSyncBadgeUi();
+          if (json && json.state) handleIncomingState(json.state);
+          if (dbRef && emailRole(authUser)) {
+            try {
+              dbRef.transaction(cur => {
+                cur = (cur && typeof cur === 'object') ? cur : {};
+                return {
+                  ...cur,
+                  orders: json?.state?.orders || payload.orders,
+                  alerts: json?.state?.alerts || payload.alerts,
+                  ratings: json?.state?.ratings || payload.ratings,
+                  waiters: json?.state?.waiters || payload.waiters,
+                  lastUpdated: Date.now()
+                };
+              }).catch(() => {});
+            } catch (e) {}
+          }
+          return { ok: true };
+        } catch (err) {
+          window._lastSyncErr = String((err && err.message) || err || 'Server error');
+          updateSyncBadgeUi();
+          console.error('Server staff commit error:', err);
+          return { ok: false, error: window._lastSyncErr };
+        }
+      });
+      renderAllViews();
+      return _staffTxChain;
+    } else {
+      persistCustomerLocalOrders();
+      renderAllViews();
+      return customerFlush();
+    }
+  }
 
   if (dbRef) {
     if (isAnyStaff()) {
@@ -3060,32 +3161,287 @@ function handleIncomingState(data) {
   if (syncMode === 'staff') publishMirrors();
 }
 
-// ==================== SYNC ENGINE: ደንበኛ ምንም የንግድ ዳታ አያወርድም ====================
+// ==================== SYNC ENGINE: SERVER LIVE CLOUD SYNC + FIREBASE FALLBACK ====================
 let syncMode = null, syncOffs = [], pubCache = {}, mirrorSigCache = {};
 const outbox = { alerts: new Set(), orders: new Set(), pend: {}, pendTip: {}, rating: {}, orderMeta: {}, checkins: new Set() };
 const inFlightOps = new Set();
 const mirrorSeen = new Set();
 let _flushPromise = null;
 let watchedTable = null, tableRef = null, tableCb = null, watchedDel = null, delRef = null, delCb = null;
-function isAnyStaff() { return !!emailRole(authUser); }
+let _syncWs = null, _wsReconnectTimer = null, _wsPingTimer = null, _wsRetryMs = 1000;
+
+function isForcedCustomerUrl() {
+  try { return new URLSearchParams(window.location.search).get('role') === 'customer'; } catch (e) { return false; }
+}
+function getEffectiveSyncRole() {
+  if (isForcedCustomerUrl()) return null;
+  const pinRole = typeof getActivePinStaffRole === 'function' ? getActivePinStaffRole() : null;
+  return emailRole(authUser) || pinRole || null;
+}
+function isAnyStaff() { return !!getEffectiveSyncRole(); }
+
+function loadPersistentOutbox() {
+  try {
+    const arr = JSON.parse(localStorage.getItem('darik_cust_outbox_v1') || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) { return []; }
+}
+function savePersistentOutbox(list) {
+  try {
+    localStorage.setItem('darik_cust_outbox_v1', JSON.stringify((list || []).slice(-50)));
+  } catch (e) {}
+}
+
+function sendWsSubscribe() {
+  if (!_syncWs || _syncWs.readyState !== 1) return;
+  try {
+    if (syncMode === 'staff') {
+      _syncWs.send(JSON.stringify({ type: 'subscribe', role: 'staff' }));
+    } else {
+      const did = localStorage.getItem('darik_my_delivery') || '';
+      _syncWs.send(JSON.stringify({ type: 'subscribe', role: 'customer', table: customerTable, deliveryId: did }));
+    }
+  } catch (e) {}
+}
+
+function applyServerPublicPayload(payload) {
+  if (!payload || !payload.ok) return;
+  window._serverSyncHealthy = true;
+  window._lastServerSyncAt = Date.now();
+  window._lastSyncErr = null;
+  updateSyncBadgeUi();
+
+  const d = payload.publicConfig;
+  if (d) {
+    sharedState.hiddenItemIds = normalizeArray(d.hiddenItemIds);
+    if (d.houseSpecial) {
+      sharedState.houseSpecial = { ...DEFAULT_HOUSE_SPECIAL, ...d.houseSpecial };
+      const _sj = JSON.stringify(d.houseSpecial);
+      if (window._lastSpJson && window._lastSpJson !== _sj) hasShownInitialSpecial = false;
+      window._lastSpJson = _sj;
+    }
+    sharedState.itemImages = d.itemImages || {};
+    if (d.deliveryFee !== undefined && d.deliveryFee !== null) sharedState.deliveryFee = Number(d.deliveryFee);
+    sharedState.extraPrices = d.extraPrices || {};
+    sharedState.paymentAccounts = (d.paymentAccounts && typeof d.paymentAccounts === 'object')
+      ? { ...DEFAULT_PAYMENT_ACCOUNTS, ...d.paymentAccounts }
+      : { ...DEFAULT_PAYMENT_ACCOUNTS };
+    sharedState.avail = d.avail || {};
+    applyExtraPrices();
+    sharedState.hiddenItemIds.forEach(h => { if (cart[h]) delete cart[h]; });
+  }
+
+  if (payload.callStatus && typeof payload.callStatus === 'object') {
+    let changedCall = false;
+    (sharedState.alerts || []).forEach(a => {
+      if (a && a.id && payload.callStatus[a.id] && !a.seen) { a.seen = true; changedCall = true; }
+    });
+    if (changedCall && typeof renderExtras === 'function') renderExtras();
+  }
+
+  const t = customerTable;
+  if (t && t !== 'Takeaway' && Number(t)) {
+    applyMirror(payload.tableView || null, o => o.table !== '🛵 Delivery' && String(o.table) === String(t), 'srv_tbl_' + t);
+  }
+  const did = localStorage.getItem('darik_my_delivery');
+  if (did && payload.deliveryView !== undefined) {
+    applyMirror(payload.deliveryView || null, o => o.id === did, 'srv_del_' + did);
+  }
+  renderAllViews();
+  const sp = sharedState.houseSpecial;
+  if (!hasShownInitialSpecial && currentTab === 'customer' && sp.active && !isItemHidden(sp.itemId) && !getActiveTableOrder(customerTable)) {
+    hasShownInitialSpecial = true;
+    openSpecialPopup(false);
+  }
+}
+
+function applyServerStaffPayload(payload) {
+  if (!payload || !payload.state) return;
+  window._serverSyncHealthy = true;
+  window._lastServerSyncAt = Date.now();
+  window._lastSyncErr = null;
+  updateSyncBadgeUi();
+
+  if (payload.loyalty && typeof payload.loyalty === 'object') {
+    loyaltyCache = payload.loyalty;
+    if (typeof renderLapsed === 'function') renderLapsed();
+  }
+  if (payload.staffPins && typeof payload.staffPins === 'object') {
+    staffCache = payload.staffPins;
+    if (typeof renderStaff === 'function') renderStaff();
+  }
+  if (payload.finance && typeof payload.finance === 'object') {
+    const dk = typeof dayKey === 'function' ? dayKey() : '';
+    if (dk && payload.finance[dk]) {
+      finState = payload.finance[dk];
+      if (typeof renderFin === 'function') renderFin();
+    }
+  }
+  if (payload.inventory && typeof payload.inventory === 'object') {
+    invItems = payload.inventory.items || {};
+    invRecipes = payload.inventory.recipes || {};
+    invLog = payload.inventory.log || {};
+    invEst = payload.inventory.est || {};
+    invSettings = payload.inventory.settings || {};
+    if (currentTab === 'stock' && typeof renderStock === 'function' && !(document.activeElement && document.activeElement.matches('input,select'))) {
+      renderStock();
+    } else if (typeof lowStock === 'function') {
+      const b = document.getElementById('badge-stock'), l = lowStock().length;
+      if (b) { b.textContent = l; b.classList.toggle('hidden', !l); }
+    }
+  }
+  if (payload.audit && typeof payload.audit === 'object') auditLog = payload.audit;
+  if (payload.shifts && typeof payload.shifts === 'object') {
+    const dk = typeof dayKey === 'function' ? dayKey() : '';
+    if (dk && payload.shifts[dk]) shiftsToday = payload.shifts[dk];
+  }
+  handleIncomingState(payload.state);
+}
+
+async function fetchServerPublicState() {
+  if (!window._serverSyncAvailable) return;
+  try {
+    const did = encodeURIComponent(localStorage.getItem('darik_my_delivery') || '');
+    const tbl = encodeURIComponent(String(customerTable || 'Takeaway'));
+    const r = await fetch(`/api/sync/public-state?table=${tbl}&deliveryId=${did}`, { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const json = await r.json();
+    applyServerPublicPayload(json);
+  } catch (e) {
+    window._lastSyncErr = String((e && e.message) || e);
+    updateSyncBadgeUi();
+  }
+}
+
+async function fetchServerStaffState() {
+  if (!window._serverSyncAvailable || !isAnyStaff()) return;
+  try {
+    const r = await fetch('/api/sync/staff-state', { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const json = await r.json();
+    applyServerStaffPayload(json);
+  } catch (e) {
+    window._lastSyncErr = String((e && e.message) || e);
+    updateSyncBadgeUi();
+  }
+}
+
+function connectSyncWebSocket() {
+  if (!window._serverSyncAvailable || typeof WebSocket === 'undefined') return;
+  if (_syncWs && (_syncWs.readyState === 0 || _syncWs.readyState === 1)) {
+    sendWsSubscribe();
+    return;
+  }
+  clearTimeout(_wsReconnectTimer);
+  try {
+    const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    const ws = new WebSocket(proto + location.host + '/ws');
+    _syncWs = ws;
+    ws.onopen = () => {
+      _wsRetryMs = 1000;
+      window._wsConnected = true;
+      window._serverSyncHealthy = true;
+      window._lastServerSyncAt = Date.now();
+      window._lastSyncErr = null;
+      updateSyncBadgeUi();
+      sendWsSubscribe();
+      if (syncMode === 'customer') {
+        fetchServerPublicState();
+        customerFlush();
+      } else if (syncMode === 'staff') {
+        fetchServerStaffState();
+      }
+      clearInterval(_wsPingTimer);
+      _wsPingTimer = setInterval(() => {
+        if (ws.readyState === 1) {
+          try { ws.send(JSON.stringify({ type: 'ping' })); } catch (e) {}
+        }
+      }, 25000);
+    };
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'pong') {
+          window._serverSyncHealthy = true;
+          window._lastServerSyncAt = Date.now();
+          updateSyncBadgeUi();
+        } else if (msg.type === 'staff_state' && syncMode === 'staff') {
+          applyServerStaffPayload(msg);
+        } else if (msg.type === 'public_state' && syncMode === 'customer') {
+          applyServerPublicPayload({ ok: true, ...msg });
+        }
+      } catch (e) {}
+    };
+    const onDown = () => {
+      window._wsConnected = false;
+      clearInterval(_wsPingTimer);
+      updateSyncBadgeUi();
+      if (_syncWs === ws) _syncWs = null;
+      clearTimeout(_wsReconnectTimer);
+      _wsReconnectTimer = setTimeout(() => {
+        _wsRetryMs = Math.min(8000, _wsRetryMs * 1.5);
+        connectSyncWebSocket();
+      }, _wsRetryMs);
+    };
+    ws.onclose = onDown;
+    ws.onerror = onDown;
+  } catch (e) {
+    window._wsConnected = false;
+    updateSyncBadgeUi();
+  }
+}
+
+async function initServerSyncProbe() {
+  if (location.protocol === 'file:') return;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3000);
+    const r = await fetch('/api/sync/health', { cache: 'no-store', signal: ctrl.signal });
+    clearTimeout(timer);
+    const ct = (r.headers.get('content-type') || '').toLowerCase();
+    if (r.ok && ct.includes('application/json')) {
+      const j = await r.json();
+      if (j && j.ok && j.mode === 'server') {
+        window._serverSyncAvailable = true;
+        window._serverSyncHealthy = true;
+        window._lastServerSyncAt = Date.now();
+        window._firebaseAuthError = null;
+        updateSyncBadgeUi();
+        startSync(true);
+        return;
+      }
+    }
+  } catch (e) {}
+  updateSyncBadgeUi();
+}
+
 function stopSync() { syncOffs.forEach(f => { try { f(); } catch (e) {} }); syncOffs = []; watchedTable = null; watchedDel = null; mirrorSigCache = {}; }
-function startSync() {
-  if (!dbRef) return;
+function startSync(force) {
+  if (!window._serverSyncAvailable && !dbRef) return;
   const mode = isAnyStaff() ? 'staff' : 'customer';
-  if (syncMode === mode) return;
+  if (!force && syncMode === mode) return;
   stopSync(); syncMode = mode; pubCache = {};
   if (mode === 'staff') startStaffSync(); else startCustomerSync();
 }
 
 // ---- ሰራተኛ: ሙሉ ዳታ + ከደንበኞች የሚመጡ ትዕዛዞችን መቀበል ----
 function startStaffSync() {
-  const cb = s => { if (s.exists()) handleIncomingState(s.val()); };
+  if (window._serverSyncAvailable) {
+    connectSyncWebSocket();
+    fetchServerStaffState();
+    const srvPoll = setInterval(() => {
+      if (document.visibilityState === 'visible' && !window._wsConnected) fetchServerStaffState();
+    }, 5000);
+    syncOffs.push(() => clearInterval(srvPoll));
+  }
+  if (!dbRef || !emailRole(authUser)) return;
+  const cb = s => { if (!window._serverSyncAvailable && s.exists()) handleIncomingState(s.val()); };
   dbRef.on('value', cb); syncOffs.push(() => dbRef.off('value', cb));
   const inc = db.ref('incoming');
   const icb = snap => claimIncoming(inc, snap.key);
   inc.on('child_added', icb, e => console.warn('incoming listen', e)); syncOffs.push(() => inc.off('child_added', icb));
   const runSweep = () => {
-    if (!db || !isAnyStaff()) return;
+    if (!db || !emailRole(authUser)) return;
     inc.once('value').then(snap => {
       if (!snap.exists()) return;
       snap.forEach(c => { claimIncoming(inc, c.key); });
@@ -3161,7 +3517,6 @@ function processIncoming(m) {
       markLocalOrderMutation(o, false);
     }
   } else if (m.type === 'checkin') {
-    // Customer self-check-in disabled: only Cashier/Staff verifies table presence on their own page
     return Promise.resolve({ ok: true });
   }
   return saveSharedState();
@@ -3169,7 +3524,7 @@ function processIncoming(m) {
 
 // ---- ሰራተኛ → ደንበኛ: ለእያንዳንዱ ጠረጴዛ/ዲሊቨሪ ትንሽ "መስታወት" ብቻ ----
 function publishMirrors() {
-  if (!db || !isAnyStaff()) return;
+  if (!db || !emailRole(authUser)) return;
   const upd = {}, live = new Set();
   const slim = i => ({ uid: i.uid, id: i.id, am: i.am, price: i.price, qty: i.qty, ready: !!i.ready, served: !!i.served, stage: i.stage || '', cat: i.cat });
   const activeOrders = (sharedState.orders || []).filter(o => o && o.status !== 'paid');
@@ -3212,7 +3567,6 @@ function publishMirrors() {
     if (pubCache[path] !== v) { pubCache[path] = v; upd[path] = JSON.parse(v); }
   });
 
-  // For numeric tables with NO active order, keep an explicit cleared marker for 10 min after last payment
   const recentPaidByTable = new Map();
   const cutoff = Date.now() - 600000;
   (sharedState.orders || []).forEach(o => {
@@ -3249,6 +3603,22 @@ function startCustomerSync() {
   sharedState.alerts = [];
   sharedState.ratings = [];
   try { localStorage.removeItem('darik_cafe_shared_v1'); } catch (e) {}
+
+  if (window._serverSyncAvailable) {
+    connectSyncWebSocket();
+    fetchServerPublicState();
+    customerFlush();
+    const custPoll = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        if (!window._wsConnected) fetchServerPublicState();
+        if (loadPersistentOutbox().length) customerFlush();
+      }
+    }, 5000);
+    syncOffs.push(() => clearInterval(custPoll));
+    return;
+  }
+
+  if (!db) return;
   const ref = db.ref('public_config');
   const cb = snap => {
     const d = snap.val(); if (!d) return;
@@ -3299,7 +3669,6 @@ function applyMirror(m, matchFn, cacheKey) {
     mirrorSeen.add(m.id);
     outbox.pend[m.id] = m.pendingItems.length;
     outbox.pendTip[m.id] = Number(m.pendingTip) || 0;
-    // Preserve any newer un-synced local phone/draw updates until remote catches up
     if (local && local.id === m.id) {
       if (Number(local.guestCount) > (Number(m.guestCount) || 1)) m.guestCount = Number(local.guestCount);
       const mergedPhones = getUniqueValidPhones([...normalizeArray(m.phones), ...normalizeArray(local.phones)]);
@@ -3322,8 +3691,18 @@ function applyMirror(m, matchFn, cacheKey) {
   renderAllViews();
 }
 function watchMyTable() {
-  if (syncMode !== 'customer' || !db) return;
-  const t = customerTable; if (t === watchedTable) return;
+  if (syncMode !== 'customer') return;
+  const t = customerTable;
+  if (window._serverSyncAvailable) {
+    if (t !== watchedTable) {
+      watchedTable = t;
+      sendWsSubscribe();
+      fetchServerPublicState();
+    }
+    return;
+  }
+  if (!db) return;
+  if (t === watchedTable) return;
   if (tableRef && tableCb) tableRef.off('value', tableCb);
   watchedTable = t; tableRef = null;
   if (t === 'Takeaway' || !Number(t)) return;
@@ -3333,22 +3712,146 @@ function watchMyTable() {
   syncOffs.push(() => { if (tableRef && tableCb) tableRef.off('value', tableCb); });
 }
 function watchMyDelivery() {
-  if (syncMode !== 'customer' || !db) return;
-  const id = localStorage.getItem('darik_my_delivery'); if (!id || id === watchedDel) return;
+  if (syncMode !== 'customer') return;
+  const id = localStorage.getItem('darik_my_delivery');
+  if (window._serverSyncAvailable) {
+    if (id && id !== watchedDel) {
+      watchedDel = id;
+      sendWsSubscribe();
+      fetchServerPublicState();
+    }
+    return;
+  }
+  if (!db) return;
+  if (!id || id === watchedDel) return;
   if (delRef && delCb) delRef.off('value', delCb);
   watchedDel = id; delRef = db.ref('delivery_view/' + id);
   delCb = snap => applyMirror(snap.val(), o => o.id === id, 'del_' + id);
   delRef.on('value', delCb, e => console.warn('delivery', e));
   syncOffs.push(() => { if (delRef && delCb) delRef.off('value', delCb); });
 }
-// ደንበኛ የሚፈጥረውን ብቻ ወደ "incoming" ይልካል (የሌሎችን ዳታ አይነካም)
+
+// ደንበኛ የሚፈጥረውን ብቻ ወደ ሰርቨር/incoming ይልካል
 function customerFlush() {
   if (_flushPromise) return _flushPromise;
   _flushPromise = _doCustomerFlush().finally(() => { _flushPromise = null; });
   return _flushPromise;
 }
 
+function collectPendingCustomerOps() {
+  const ops = [];
+  (sharedState.alerts || []).forEach(a => {
+    if (!a || !a.id) return;
+    const opKey = 'alt_' + a.id;
+    if (!outbox.alerts.has(a.id) && !inFlightOps.has(opKey)) {
+      ops.push({ opKey, opId: opKey, type: 'alert', data: a, commit: () => outbox.alerts.add(a.id) });
+    }
+  });
+
+  (sharedState.ratings || []).forEach(r => {
+    if (!r || !r.id) return;
+    const sig = JSON.stringify(r);
+    const opKey = 'rat_' + r.id + '_' + sig.length + '_' + (r.comment ? r.comment.length : 0) + '_' + r.stars;
+    if (outbox.rating[r.id] !== sig && !inFlightOps.has(opKey)) {
+      ops.push({ opKey, opId: opKey, type: 'rating', data: r, commit: () => { outbox.rating[r.id] = sig; } });
+    }
+  });
+
+  (sharedState.orders || []).forEach(o => {
+    if (!o || !o.id) return;
+    const k = orderKey(o);
+    if (mirrorSeen.has(o.id) || outbox.orders.has(k)) {
+      const n = normalizeArray(o.pendingItems), had = outbox.pend[o.id] || 0;
+      if (n.length > had) {
+        const opKey = 'add_' + o.id + '_' + n.length;
+        if (!inFlightOps.has(opKey)) {
+          const prevTip = outbox.pendTip[o.id] || 0;
+          const nextTip = Number(o.pendingTip) || 0;
+          ops.push({
+            opKey, opId: opKey, type: 'addon',
+            data: { orderId: o.id, table: o.table, guestCount: o.guestCount || 1, pendingItems: n.slice(had), pendingTip: Math.max(0, nextTip - prevTip), note: o.note || '' },
+            commit: () => { outbox.pend[o.id] = n.length; outbox.pendTip[o.id] = nextTip; }
+          });
+        }
+      }
+      const metaObj = {
+        phones: getUniqueValidPhones([o.phone, ...normalizeArray(o.phones)]),
+        guestCount: Number(o.guestCount) || 1,
+        drawTriggered: !!o.drawTriggered,
+        drawInviteDismissed: !!o.drawInviteDismissed,
+        instantDraw: o.instantDraw || null
+      };
+      const metaSig = JSON.stringify(metaObj);
+      if (outbox.orderMeta[o.id] !== metaSig) {
+        const opKey = 'gmeta_' + o.id + '_' + metaSig.length;
+        if (!inFlightOps.has(opKey)) {
+          ops.push({
+            opKey, opId: opKey, type: 'group_phones',
+            data: { orderId: o.id, table: o.table, phone: metaObj.phones[0] || '', ...metaObj },
+            commit: () => { outbox.orderMeta[o.id] = metaSig; }
+          });
+        }
+      }
+    } else {
+      const opKey = 'ord_' + k;
+      if (!inFlightOps.has(opKey)) {
+        ops.push({ opKey, opId: opKey, type: 'order', data: o, commit: () => outbox.orders.add(k) });
+      }
+    }
+  });
+  return ops;
+}
+
 async function _doCustomerFlush() {
+  const ops = collectPendingCustomerOps();
+
+  if (window._serverSyncAvailable) {
+    const persisted = loadPersistentOutbox();
+    const persistedMap = new Map(persisted.map(x => [x.opId, x]));
+    ops.forEach(op => {
+      if (!persistedMap.has(op.opId)) {
+        persistedMap.set(op.opId, { opId: op.opId, type: op.type, data: JSON.parse(JSON.stringify(op.data)) });
+      }
+    });
+    const batch = Array.from(persistedMap.values());
+    if (!batch.length) return { ok: true, sent: 0, failed: 0 };
+
+    savePersistentOutbox(batch);
+    ops.forEach(op => inFlightOps.add(op.opKey));
+    try {
+      const did = localStorage.getItem('darik_my_delivery') || '';
+      const r = await fetch('/api/sync/incoming', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ops: batch, table: customerTable, deliveryId: did })
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const json = await r.json();
+      if (!json || !json.ok) throw new Error('Sync rejected');
+      ops.forEach(op => op.commit());
+      savePersistentOutbox([]);
+      window._serverSyncHealthy = true;
+      window._lastServerSyncAt = Date.now();
+      window._lastSyncErr = null;
+      updateSyncBadgeUi();
+      const tbl = customerTable;
+      if (tbl && tbl !== 'Takeaway' && Number(tbl) && json.tableView !== undefined) {
+        applyMirror(json.tableView || null, o => o.table !== '🛵 Delivery' && String(o.table) === String(tbl), 'srv_tbl_' + tbl);
+      }
+      if (did && json.deliveryView !== undefined) {
+        applyMirror(json.deliveryView || null, o => o.id === did, 'srv_del_' + did);
+      }
+      return { ok: true, sent: batch.length, failed: 0, authBlocked: false };
+    } catch (e) {
+      window._lastSyncErr = String((e && e.message) || e || 'Network error');
+      updateSyncBadgeUi();
+      console.warn('server customerFlush failed:', e);
+      return { ok: false, sent: 0, failed: batch.length, authBlocked: false, error: window._lastSyncErr };
+    } finally {
+      ops.forEach(op => inFlightOps.delete(op.opKey));
+    }
+  }
+
   if (!db) return { ok: false, sent: 0, failed: 0, noDb: true };
   try { await authReadyPromise; } catch (e) {}
 
@@ -3370,69 +3873,6 @@ async function _doCustomerFlush() {
       return { ok: false, sent: 0, failed: 1, authBlocked, error: msg };
     }
   }
-
-  const ops = [];
-  (sharedState.alerts || []).forEach(a => {
-    if (!a || !a.id) return;
-    const opKey = 'alt_' + a.id;
-    if (!outbox.alerts.has(a.id) && !inFlightOps.has(opKey)) {
-      ops.push({ opKey, type: 'alert', data: a, commit: () => outbox.alerts.add(a.id) });
-    }
-  });
-
-  (sharedState.ratings || []).forEach(r => {
-    if (!r || !r.id) return;
-    const sig = JSON.stringify(r);
-    const opKey = 'rat_' + r.id + '_' + sig.length + '_' + (r.comment ? r.comment.length : 0) + '_' + r.stars;
-    if (outbox.rating[r.id] !== sig && !inFlightOps.has(opKey)) {
-      ops.push({ opKey, type: 'rating', data: r, commit: () => { outbox.rating[r.id] = sig; } });
-    }
-  });
-
-  (sharedState.orders || []).forEach(o => {
-    if (!o || !o.id) return;
-    const k = orderKey(o);
-    if (mirrorSeen.has(o.id) || outbox.orders.has(k)) {
-      const n = normalizeArray(o.pendingItems), had = outbox.pend[o.id] || 0;
-      if (n.length > had) {
-        const opKey = 'add_' + o.id + '_' + n.length;
-        if (!inFlightOps.has(opKey)) {
-          const prevTip = outbox.pendTip[o.id] || 0;
-          const nextTip = Number(o.pendingTip) || 0;
-          ops.push({
-            opKey,
-            type: 'addon',
-            data: { orderId: o.id, table: o.table, guestCount: o.guestCount || 1, pendingItems: n.slice(had), pendingTip: Math.max(0, nextTip - prevTip), note: o.note || '' },
-            commit: () => { outbox.pend[o.id] = n.length; outbox.pendTip[o.id] = nextTip; }
-          });
-        }
-      }
-      const metaObj = {
-        phones: getUniqueValidPhones([o.phone, ...normalizeArray(o.phones)]),
-        guestCount: Number(o.guestCount) || 1,
-        drawTriggered: !!o.drawTriggered,
-        drawInviteDismissed: !!o.drawInviteDismissed,
-        instantDraw: o.instantDraw || null
-      };
-      const metaSig = JSON.stringify(metaObj);
-      if (outbox.orderMeta[o.id] !== metaSig) {
-        const opKey = 'gmeta_' + o.id + '_' + metaSig.length;
-        if (!inFlightOps.has(opKey)) {
-          ops.push({
-            opKey,
-            type: 'group_phones',
-            data: { orderId: o.id, table: o.table, phone: metaObj.phones[0] || '', ...metaObj },
-            commit: () => { outbox.orderMeta[o.id] = metaSig; }
-          });
-        }
-      }
-    } else {
-      const opKey = 'ord_' + k;
-      if (!inFlightOps.has(opKey)) {
-        ops.push({ opKey, type: 'order', data: o, commit: () => outbox.orders.add(k) });
-      }
-    }
-  });
 
   let sent = 0, failed = 0, permDenied = false;
   for (const op of ops) {
@@ -3459,8 +3899,16 @@ async function _doCustomerFlush() {
 }
 
 window.addEventListener('online', () => {
-  if (typeof syncMode !== 'undefined' && syncMode === 'customer') {
-    customerFlush();
+  updateSyncBadgeUi();
+  if (window._serverSyncAvailable) connectSyncWebSocket();
+  if (typeof syncMode !== 'undefined' && syncMode === 'customer') customerFlush();
+  else if (typeof syncMode !== 'undefined' && syncMode === 'staff') fetchServerStaffState();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && window._serverSyncAvailable) {
+    connectSyncWebSocket();
+    if (syncMode === 'customer') { fetchServerPublicState(); customerFlush(); }
+    else if (syncMode === 'staff') fetchServerStaffState();
   }
 });
 
@@ -3483,13 +3931,14 @@ function initSyncListeners() {
   } catch (e) {}
 
   window.addEventListener('storage', (e) => {
-    if (e.key === 'darik_cafe_shared_v1' && e.newValue && !dbRef) {
+    if (e.key === 'darik_cafe_shared_v1' && e.newValue && !dbRef && !window._serverSyncAvailable) {
       handleIncomingState(JSON.parse(e.newValue));
     }
   });
 
+  initServerSyncProbe();
   if (dbRef) {
-    authReadyPromise.then(() => startSync());
+    authReadyPromise.then(() => { if (!window._serverSyncAvailable) startSync(); });
   } else if (!hasShownInitialSpecial && currentTab === 'customer' && sharedState.houseSpecial.active) {
     hasShownInitialSpecial = true;
     openSpecialPopup(false);
@@ -3692,7 +4141,7 @@ let archiving = false, lastArchiveTry = 0, archCache = { key: null, at: 0, data:
 const orderKey = o => `${o.id}_${o.createdTs}`;
 
 async function fetchArchivedOrders(cutoffTs) {
-  if (!db || !isStaffUser(authUser)) return [];
+  if (!db || window._serverSyncAvailable || !emailRole(authUser)) return [];
   const key = Math.floor(cutoffTs / 3600000);
   if (archCache.key === key && Date.now() - archCache.at < 300000) return archCache.data;
   const snap = await db.ref('orders_archive').orderByChild('createdTs').startAt(cutoffTs).once('value');
@@ -3714,7 +4163,7 @@ async function getOrdersSince(cutoffTs) {
 
 // የቆዩ የተከፈሉ ትዕዛዞችን መጀመሪያ ማህደር ውስጥ ይጽፋል፤ መጻፉ ከተረጋገጠ በኋላ ብቻ ከዋናው ዝርዝር ያስወጣል
 async function archiveOldOrders() {
-  if (archiving || !db || !isStaffUser(authUser) || Date.now() - lastArchiveTry < 60000) return;
+  if (archiving || window._serverSyncAvailable || !db || !emailRole(authUser) || Date.now() - lastArchiveTry < 60000) return;
   const cutoff = Date.now() - LIVE_MS;
   const old = (sharedState.orders || []).filter(o => o.status === 'paid' && o.createdTs && o.createdTs < cutoff).slice(0, 100);
   if (!old.length) return;
@@ -4479,10 +4928,10 @@ async function submitCustomerOrder() {
   toggleModal('modal-cart', false);
   updateFloatingCartBar();
   const syncRes = await Promise.resolve(saveSharedState());
-  if (!isAnyStaff() && db && syncRes && !syncRes.ok) {
+  if (!isAnyStaff() && (window._serverSyncAvailable || db) && syncRes && !syncRes.ok) {
     showToast(syncRes.authBlocked
       ? '⚠️ ትዕዛዙ ወደ ካሸር አልተላከም! (Firebase Anonymous Sign-in ዝግ ነው)'
-      : '⚠️ ትዕዛዙ ወደ ካሸር አልተላከም! ኢንተርኔት ወይም የ Firebase ፈቃድ ያረጋግጡ');
+      : '⚠️ ትዕዛዙ ወደ ካሸር አልተላከም — እንደገና በመላክ ላይ ነን፣ ኢንተርኔት ያረጋግጡ');
   } else {
     showToast(`ትዕዛዝዎ (${confirmedLoc}) ለኪችን፣ ባሬስታ እና ካሸር ተልኳል!`);
   }
@@ -5929,12 +6378,23 @@ async function submitDeliveryOrder() {
     seenKitchen: false, seenBarista: false, createdAt: nowTime(), createdTs: Date.now()
   };
   try {
-    if (db) await db.ref('payment_proofs/' + id).set({ img: proofImg, ts: Date.now(), phone });
-    else localStorage.setItem('rv_proof_' + id, proofImg);
+    if (window._serverSyncAvailable) {
+      const pr = await fetch('/api/sync/proofs/' + encodeURIComponent(id), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ img: proofImg, phone })
+      });
+      if (!pr.ok) throw new Error('HTTP ' + pr.status);
+    } else if (db) {
+      await db.ref('payment_proofs/' + id).set({ img: proofImg, ts: Date.now(), phone });
+    } else {
+      localStorage.setItem('rv_proof_' + id, proofImg);
+    }
   } catch (e) { console.error(e); showToast('⚠️ የክፍያ ፎቶ መላክ አልተሳካም፤ ኢንተርኔት ወይም ፈቃድ ያረጋግጡ'); return; }
   sharedState.orders.unshift(order);
   sharedState.alerts.unshift({ id: `deliv_alt_${Date.now()}`, channel: 'customer', text: `🛵 አዲስ ዲሊቨሪ ${id} (${name} - ${phone}): ${items.filter(i => i.cat !== 'service').map(i => i.qty + 'x ' + i.am).join('، ')} [${address || 'ካርታ'}] 🧾 የክፍያ ማረጋገጫ ተያይዟል — እባክዎ ያረጋግጡ`, seen: false, ts: Date.now(), time: nowTime() });
   localStorage.setItem('darik_my_delivery', id);
+  if (typeof sendWsSubscribe === 'function') sendWsSubscribe();
   setTimeout(watchMyDelivery, 0);
   delivCart = {}; delivLoc = null;
   const syncRes = await Promise.resolve(saveSharedState());
@@ -5942,7 +6402,7 @@ async function submitDeliveryOrder() {
   ['deliv-name', 'deliv-phone', 'deliv-address', 'deliv-items'].forEach(i => document.getElementById(i).value = '');
   document.getElementById('deliv-loc-status').textContent = '';
   document.getElementById('deliv-screenshot').value = '';
-  if (!isAnyStaff() && db && syncRes && !syncRes.ok) {
+  if (!isAnyStaff() && (db || window._serverSyncAvailable) && syncRes && !syncRes.ok) {
     showToast('⚠️ ዲሊቨሪው ወደ ካሸር አልተላከም! ኢንተርኔት ወይም ፈቃድ ያረጋግጡ');
   } else {
     showToast(`🛵 ትዕዛዝዎ ${id} ተልኳል! ሁኔታውን ከታች መከታተል ይችላሉ።`);
@@ -6003,7 +6463,7 @@ async function rateService(stars) {
 
   document.getElementById('rating-comment-box').classList.remove('hidden');
   const syncRes = await Promise.resolve(saveSharedState());
-  if (!isAnyStaff() && db && syncRes && !syncRes.ok) {
+  if (!isAnyStaff() && (db || window._serverSyncAvailable) && syncRes && !syncRes.ok) {
     showToast('⚠️ ሬቲንጉ ወደ ካሸር አልተላከም! ኢንተርኔት ወይም ፈቃድ ያረጋግጡ');
   } else {
     showToast(`⭐ ${stars} ኮከብ ሬቲንግ ተመዝግቧል!`);
@@ -6016,7 +6476,7 @@ function escHtml(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, c =>
 const nowTime = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 // ---- PIN ----
-const DEFAULT_PINS = { kitchen: '1111', barista: '2222', cashier: '0000' };
+const DEFAULT_PINS = { kitchen: '1111', barista: '2222', cashier: '0000', waiter: '3333' };
 let pinTarget = null;
 function pinHash(str) {
   let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
@@ -6025,24 +6485,38 @@ function pinHash(str) {
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return String(4294967296 * (2097151 & h2) + (h1 >>> 0));
 }
-// ---- Staff Google sign-in (Firebase Auth) ----
-// የሰራተኞች Gmail አድራሻዎች (ተመሳሳዩ በ Firebase Rules ውስጥም መኖር አለበት)
+// ---- Staff Google sign-in + PIN unlock ----
 const STAFF_EMAILS = {
-  owner:   ['teshaletayealemu@gmail.com'],
+  owner:   ['teshaletayealemu@gmail.com', 'rutiwakjiraruti@gmail.com'],
   cashier: [],
   waiter:  [],
   kitchen: [],
   barista: []
 };
+function getActivePinStaffRole() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('darik_staff_role_v1') || 'null');
+    if (raw && raw.role && Date.now() - (raw.ts || 0) < 43200000) return raw.role;
+  } catch (e) {}
+  return null;
+}
+function setActivePinStaffRole(role) {
+  try {
+    if (role) localStorage.setItem('darik_staff_role_v1', JSON.stringify({ role, ts: Date.now() }));
+    else localStorage.removeItem('darik_staff_role_v1');
+  } catch (e) {}
+}
+
 let authUser = null, authResolve = null;
-const authReadyPromise = new Promise(res => { authResolve = res; setTimeout(res, 6000); });
+const authReadyPromise = new Promise(res => { authResolve = res; setTimeout(res, 4000); });
 try {
   firebase.auth().onAuthStateChanged(u => {
     authUser = u;
     if (!u) {
+      if (window._serverSyncAvailable) { authResolve(); return; }
       firebase.auth().signInAnonymously().catch(e => {
         const msg = String((e && (e.code || e.message)) || e || '');
-        if (msg.includes('ADMIN_ONLY_OPERATION')) {
+        if (msg.includes('ADMIN_ONLY_OPERATION') && !window._serverSyncAvailable) {
           window._firebaseAuthError = 'ADMIN_ONLY_OPERATION';
           if (typeof updateSyncBadgeUi === 'function') updateSyncBadgeUi();
         }
@@ -6054,7 +6528,7 @@ try {
     window._firebaseAuthError = null;
     if (typeof updateSyncBadgeUi === 'function') updateSyncBadgeUi();
     authResolve();
-    if (typeof startSync === 'function' && typeof dbRef !== 'undefined' && dbRef) startSync();
+    if (!window._serverSyncAvailable && typeof startSync === 'function' && typeof dbRef !== 'undefined' && dbRef) startSync();
     if (typeof renderAllViews === 'function' && document.readyState !== 'loading') { try { renderAllViews(); } catch (e) {} }
   });
 } catch (e) { console.warn('Auth init failed', e); authResolve(); }
@@ -6064,31 +6538,82 @@ function emailRole(u) {
   const em = u.email.toLowerCase();
   return ['owner', 'cashier', 'waiter', 'kitchen', 'barista'].find(r => (STAFF_EMAILS[r] || []).some(x => x.toLowerCase() === em)) || null;
 }
-function isStaffUser(u) { const r = emailRole(u); return r === 'owner' || r === 'cashier'; }
-function canAccess(tab) { if (tab === 'customer') return true; const r = emailRole(authUser); return r === 'owner' || r === 'cashier' || r === tab; }
+function isStaffUser(u) {
+  if (typeof isForcedCustomerUrl === 'function' && isForcedCustomerUrl()) return false;
+  const r = emailRole(u) || getActivePinStaffRole();
+  return r === 'owner' || r === 'cashier';
+}
+function canAccess(tab) {
+  if (tab === 'customer') return true;
+  if (typeof isForcedCustomerUrl === 'function' && isForcedCustomerUrl()) return false;
+  const r = emailRole(authUser) || getActivePinStaffRole();
+  return r === 'owner' || r === 'cashier' || r === tab;
+}
 function showPin(tab) {
   pinTarget = tab;
   document.querySelectorAll('.view-section').forEach(el => el.classList.add('hidden'));
-  const names = { kitchen: 'ኪችን', barista: 'ባሬስታ', cashier: 'ካሸር', waiter: 'አስተናጋጅ' };
-  document.getElementById('pin-title').textContent = `${names[tab] || ''} - በ Google ይግቡ`;
+  const names = { kitchen: '🍳 ኪችን', barista: '🍹 ባሬስታ', cashier: '💳 ካሸር', waiter: '🧑‍🍳 አስተናጋጅ', live: '📡 ቀጥታ ክትትል', stock: '📦 ክምችት' };
+  const pinHints = { kitchen: '1111', barista: '2222', waiter: '3333', cashier: '0000', live: '0000', stock: '0000' };
+  document.getElementById('pin-title').textContent = `${names[tab] || ''} — የሰራተኛ መግቢያ`;
+  const hintEl = document.getElementById('pin-hint');
+  if (hintEl) hintEl.textContent = `ነባሪ PIN: ${pinHints[tab] || '0000'} (ካሸር 0000 ሁሉንም ይከፍታል)`;
+  const inp = document.getElementById('pin-code-input');
+  if (inp) { inp.value = ''; setTimeout(() => inp.focus(), 60); }
   document.getElementById('pin-error').classList.add('hidden');
   document.getElementById('pin-cancel').classList.toggle('hidden', document.getElementById('main-nav').classList.contains('hidden'));
   document.getElementById('modal-pin').classList.remove('hidden');
+}
+async function submitStaffPin() {
+  const err = document.getElementById('pin-error');
+  const inp = document.getElementById('pin-code-input');
+  const pin = (inp ? inp.value : '').trim();
+  if (!pin) { err.textContent = '⚠️ እባክዎ PIN ያስገቡ'; err.classList.remove('hidden'); return; }
+  const roleKey = (pinTarget === 'live' || pinTarget === 'stock') ? 'cashier' : (pinTarget || 'cashier');
+  let matchedRole = null;
+  if (window._serverSyncAvailable) {
+    try {
+      const r = await fetch('/api/sync/verify-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: roleKey, pin, pinHash: pinHash(pin) })
+      });
+      const j = await r.json();
+      if (r.ok && j && j.ok) matchedRole = j.role || roleKey;
+    } catch (e) {}
+  } else {
+    const saved = (sharedState.pins || {})[roleKey];
+    if (saved ? (pinHash(pin) === saved) : (pin === DEFAULT_PINS[roleKey])) matchedRole = roleKey;
+    else if (pin === DEFAULT_PINS.cashier || (sharedState.pins?.cashier && pinHash(pin) === sharedState.pins.cashier)) matchedRole = 'cashier';
+  }
+  if (!matchedRole) {
+    err.textContent = '❌ PIN ትክክል አይደለም';
+    err.classList.remove('hidden');
+    return;
+  }
+  setActivePinStaffRole(matchedRole);
+  err.classList.add('hidden');
+  document.getElementById('modal-pin').classList.add('hidden');
+  if (typeof startSync === 'function') startSync(true);
+  switchTab(pinTarget);
 }
 async function googleSignIn() {
   const err = document.getElementById('pin-error');
   try {
     await firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider());
-  } catch (e) { err.textContent = '❌ መግባት አልተሳካም: ' + (e.code || e.message) + ' — ዶሜይን: ' + (location.hostname || location.protocol); err.classList.remove('hidden'); return; }
+  } catch (e) { err.textContent = '❌ መግባት አልተሳካም (ወይም ከላይ PIN ይጠቀሙ): ' + (e.code || e.message); err.classList.remove('hidden'); return; }
   authUser = firebase.auth().currentUser;
-  if (canAccess(pinTarget)) { err.classList.add('hidden'); document.getElementById('modal-pin').classList.add('hidden'); switchTab(pinTarget); }
-  else {
-    err.textContent = `❌ ${authUser.email} ለዚህ ክፍል ፈቃድ የለውም`; err.classList.remove('hidden');
+  if (canAccess(pinTarget)) {
+    err.classList.add('hidden');
+    document.getElementById('modal-pin').classList.add('hidden');
+    if (typeof startSync === 'function') startSync(true);
+    switchTab(pinTarget);
+  } else {
+    err.textContent = `❌ ${authUser.email} ለዚህ ክፍል ፈቃድ የለውም (በ PIN መግባት ይችላሉ)`; err.classList.remove('hidden');
     await firebase.auth().signOut();
   }
 }
 function cancelPin() { document.getElementById('modal-pin').classList.add('hidden'); switchTab('customer'); }
-function staffLogout() { firebase.auth().signOut().then(() => showToast('🔓 ወጥተዋል')); switchTab('customer'); }
+function staffLogout() { setActivePinStaffRole(null); firebase.auth().signOut().then(() => showToast('🔓 ወጥተዋል')); if (typeof startSync === 'function') startSync(true); switchTab('customer'); }
 
 // ---- Rating comment ----
 function addRatingChip(t) { const el = document.getElementById('rating-comment'); el.value = el.value ? el.value + '፣ ' + t : t; }
@@ -6101,7 +6626,7 @@ async function submitRatingComment() {
   sharedState.alerts.unshift({ id: `cmt_${Date.now()}`, channel: 'customer', text: `💬 ${loc} (${r.stars}⭐) አስተያየት: ${txt}`, seen: false, ts: Date.now(), time: nowTime() });
   document.getElementById('rating-comment-box').classList.add('hidden');
   const syncRes = await Promise.resolve(saveSharedState());
-  if (!isAnyStaff() && db && syncRes && !syncRes.ok) {
+  if (!isAnyStaff() && (db || window._serverSyncAvailable) && syncRes && !syncRes.ok) {
     showToast('⚠️ አስተያየቱ ወደ ካሸር አልተላከም! ኢንተርኔት ወይም ፈቃድ ያረጋግጡ');
   } else {
     showToast('💬 አስተያየትዎ ተልኳል፣ እናመሰግናለን!');
@@ -6117,9 +6642,9 @@ async function callWaiter(type) {
   lastCallAt = Date.now(); lastCallId = `call_${lastCallAt}`;
   sharedState.alerts.unshift({ id: lastCallId, channel: 'customer', isCall: true, text: `🔔 ${loc}: ${labels[type] || labels.waiter}!`, seen: false, ts: lastCallAt, time: nowTime() });
   document.getElementById('waiter-menu').classList.add('hidden');
-  if (db && syncMode === 'customer') { const r = db.ref('call_status/' + lastCallId), id = lastCallId; const cb = sn => { if (sn.val()) { const a = (sharedState.alerts || []).find(x => x.id === id); if (a) a.seen = true; renderExtras(); r.off('value', cb); } }; r.on('value', cb); }
+  if (db && !window._serverSyncAvailable && syncMode === 'customer') { const r = db.ref('call_status/' + lastCallId), id = lastCallId; const cb = sn => { if (sn.val()) { const a = (sharedState.alerts || []).find(x => x.id === id); if (a) a.seen = true; renderExtras(); r.off('value', cb); } }; r.on('value', cb); }
   const syncRes = await Promise.resolve(saveSharedState());
-  if (!isAnyStaff() && db && syncRes && !syncRes.ok) {
+  if (!isAnyStaff() && (db || window._serverSyncAvailable) && syncRes && !syncRes.ok) {
     lastCallAt = 0;
     showToast(syncRes.authBlocked
       ? '⚠️ ጥሪው ወደ ካሸር አልተላከም! (Firebase Anonymous Sign-in ዝግ ነው)'
@@ -6336,7 +6861,15 @@ const proofCache = {};
 async function viewProof(id) {
   let img = proofCache[id];
   try {
-    if (!img) { img = db ? (await db.ref('payment_proofs/' + id).once('value')).val()?.img : localStorage.getItem('rv_proof_' + id); if (img) proofCache[id] = img; }
+    if (!img) {
+      if (window._serverSyncAvailable) {
+        const pr = await fetch('/api/sync/proofs/' + encodeURIComponent(id), { cache: 'no-store' });
+        if (pr.ok) { const pj = await pr.json(); img = pj?.img || null; }
+      } else {
+        img = db ? (await db.ref('payment_proofs/' + id).once('value')).val()?.img : localStorage.getItem('rv_proof_' + id);
+      }
+      if (img) proofCache[id] = img;
+    }
   } catch (e) { console.error(e); }
   if (!img) { showToast('⚠️ ፎቶው አልተገኘም (ፈቃድ ወይም ኢንተርኔት ያረጋግጡ)'); return; }
   const ov = document.createElement('div');
@@ -6414,12 +6947,45 @@ let loyaltyCache = {}, loyaltyWatching = false;
 function normPhone(v) { let d = String(v || '').replace(/\D/g, ''); if (d.startsWith('251')) d = '0' + d.slice(3); else if (/^[79]\d{8}$/.test(d)) d = '0' + d; return /^0[79]\d{8}$/.test(d) ? d : ''; }
 function getCustPhone() { const el = document.getElementById('cust-phone'); const p = normPhone(el && el.value); if (p) { try { localStorage.setItem('darik_phone', p); } catch (e) {} } return p; }
 (function () { try { const p = localStorage.getItem('darik_phone'); const el = document.getElementById('cust-phone'); if (p && el) { el.value = p; } } catch (e) {} })();
+function serverAux(kind, body) {
+  if (!window._serverSyncAvailable) return Promise.resolve({ ok: false });
+  return fetch('/api/sync/aux', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind, ...(body || {}) })
+  }).then(r => r.json()).catch(e => { console.warn('serverAux err', kind, e); return { ok: false }; });
+}
+async function getLoyaltyRecord(p) {
+  if (!p) return null;
+  if (window._serverSyncAvailable) {
+    const r = await fetch('/api/sync/loyalty/' + encodeURIComponent(p), { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    return (j && j.data) ? j.data : {};
+  }
+  if (db) return (await db.ref('loyalty/' + p).once('value')).val() || {};
+  return null;
+}
+async function saveLoyaltyRecord(p, rec) {
+  if (!p || !rec) return;
+  if (window._serverSyncAvailable) {
+    const r = await fetch('/api/sync/loyalty/upsert', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: p, data: rec })
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    loyaltyCache[p] = rec;
+    return;
+  }
+  if (db) await db.ref('loyalty/' + p).set(rec);
+}
 async function lookupMyPoints() {
   const box = document.getElementById('cust-points'); const p = getCustPhone();
   if (!p) { box.textContent = '⚠️ ትክክለኛ ስልክ ቁጥር ያስገቡ (09... ወይም 07...)'; return; }
-  if (!db) { box.textContent = '⚠️ ግንኙነት የለም'; return; }
+  if (!db && !window._serverSyncAvailable) { box.textContent = '⚠️ ግንኙነት የለም'; return; }
   try {
-    const v = (await db.ref('loyalty/' + p).once('value')).val() || { points: 0 };
+    const v = (await getLoyaltyRecord(p)) || { points: 0 };
     const pts = v.points || 0, free = Math.floor(pts / LOYALTY.REWARD_POINTS), left = LOYALTY.REWARD_POINTS - (pts % LOYALTY.REWARD_POINTS);
     let h = `⭐ ${pts} ነጥብ ` + (free > 0 ? `• 🎁 ${free} ${LOYALTY.REWARD} ይጠብቅዎታል (ካሸሩ ጋር ይጠይቁ፤ ካልፈለጉ ነጥብዎ ይቀጥላል)` : `• ለቀጣይ ቡና ${left} ነጥብ ይቀራል`);
     { const ld = v.lastDraw; if (ld && Date.now() - ld.ts < 86400000) { let seen = false; try { seen = localStorage.getItem('darik_rev_' + p + ld.ts) === '1'; } catch (e) {}
@@ -6429,7 +6995,7 @@ async function lookupMyPoints() {
   } catch (e) { box.textContent = '⚠️ መረጃ ማግኘት አልተቻለም'; }
 }
 async function awardLoyalty(orderId) {
-  const o = sharedState.orders.find(x => x.id === orderId); if (!o || !db || o.loyaltyDone) return;
+  const o = sharedState.orders.find(x => x.id === orderId); if (!o || (!db && !window._serverSyncAvailable) || o.loyaltyDone) return;
   const phones = [...new Set([o.phone, ...normalizeArray(o.phones)].map(normPhone).filter(Boolean))]; if (!phones.length) return;
   const total = Number(o.total) || 0, now = Date.now(), guests = o.guestCount || 1;
   const drawOn = !o.drawTriggered && guests >= LOYALTY.GROUP_MIN && total > LOYALTY.DRAW_MIN_TOTAL;
@@ -6439,14 +7005,14 @@ async function awardLoyalty(orderId) {
   try {
     const order = drawOn ? phones.map(p => [Math.random(), p]).sort((a, b) => a[0] - b[0]).map(x => x[1]) : phones;
     for (const p of order) {
-      const ref = db.ref('loyalty/' + p); const v = (await ref.once('value')).val() || {};
+      const v = (await getLoyaltyRecord(p)) || {};
       const isPrimary = p === phones[0], add = isPrimary ? Math.floor(total / LOYALTY.ETB_PER_POINT) : 0;
       const rec = { phone: p, points: (v.points || 0) + add, spent: (v.spent || 0) + (isPrimary ? total : 0), visits: (v.visits || 0) + 1, lastOrderTs: now, redeemed: v.redeemed || 0, lastDrawTs: v.lastDrawTs || 0, lastDraw: v.lastDraw || null };
       if (drawOn && now - (v.lastDrawTs || 0) >= LOYALTY.COOLDOWN_MS) {
         let won = 0; for (let i = 0; i < chances; i++) if (winsLeft > 0 && Math.random() < LOYALTY.WIN_CHANCE) { won++; winsLeft--; }
         rec.lastDrawTs = now; rec.lastDraw = { ts: now, chances, won, claimed: won === 0 }; msgs.push(`${p}: ${won ? '🎉 ' + won + '× ' + LOYALTY.PRIZE : 'አልወጣም'}`);
       }
-      await ref.set(rec); if (isPrimary) msgs.unshift(`📱 ${p}: +${add} ነጥብ (ጠቅላላ ${rec.points})`);
+      await saveLoyaltyRecord(p, rec); if (isPrimary) msgs.unshift(`📱 ${p}: +${add} ነጥብ (ጠቅላላ ${rec.points})`);
     }
     o.loyaltyDone = true; markLocalOrderMutation(o, o.status === 'paid'); saveSharedState(); showToast(msgs.join(' | '));
   } catch (e) { console.warn(e); showToast('⚠️ የነጥብ ምዝገባ አልተሳካም'); }
@@ -6489,8 +7055,37 @@ function loyaltyBadgeHtml(o) {
   return h + '</div>';
 }
 function claimOrderPrize(oid) { const o = sharedState.orders.find(x => x.id === oid); if (o && o.instantDraw) { o.instantDraw.claimed = true; saveSharedState(); openCashierTableModal(o.table); showToast('✅ ሽልማቱ ተመዝግቧል'); } }
-function redeemReward(p) { db.ref('loyalty/' + p).transaction(v => { if (v && v.points >= LOYALTY.REWARD_POINTS) { v.points -= LOYALTY.REWARD_POINTS; v.redeemed = (v.redeemed || 0) + 1; } return v; }).then(() => { showToast('🎁 ግብዣ ተሰጥቷል'); }); }
-function claimPrize(p) { db.ref('loyalty/' + p + '/lastDraw/claimed').set(true).then(() => showToast('✅ ሽልማቱ ተመዝግቧል')); }
+function redeemReward(p) {
+  if (window._serverSyncAvailable) {
+    fetch('/api/sync/loyalty/redeem', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: p, rewardPoints: LOYALTY.REWARD_POINTS })
+    }).then(r => r.json()).then(j => {
+      if (j && j.ok && j.data) { loyaltyCache[p] = j.data; renderLapsed(); if (activeModalTableNum !== null) openCashierTableModal(activeModalTableNum); }
+      showToast('🎁 ግብዣ ተሰጥቷል');
+    }).catch(() => {});
+    return;
+  }
+  if (!db) return;
+  db.ref('loyalty/' + p).transaction(v => { if (v && v.points >= LOYALTY.REWARD_POINTS) { v.points -= LOYALTY.REWARD_POINTS; v.redeemed = (v.redeemed || 0) + 1; } return v; }).then(() => { showToast('🎁 ግብዣ ተሰጥቷል'); });
+}
+function claimPrize(p) {
+  if (window._serverSyncAvailable) {
+    fetch('/api/sync/loyalty/claim', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: p })
+    }).then(() => {
+      if (loyaltyCache[p] && loyaltyCache[p].lastDraw) loyaltyCache[p].lastDraw.claimed = true;
+      if (activeModalTableNum !== null) openCashierTableModal(activeModalTableNum);
+      showToast('✅ ሽልማቱ ተመዝግቧል');
+    }).catch(() => {});
+    return;
+  }
+  if (!db) return;
+  db.ref('loyalty/' + p + '/lastDraw/claimed').set(true).then(() => showToast('✅ ሽልማቱ ተመዝግቧል'));
+}
 function lapsedList() { const cut = Date.now() - LOYALTY.LAPSED_DAYS * 86400000; return Object.values(loyaltyCache).filter(v => v && v.phone && v.lastOrderTs && v.lastOrderTs < cut).sort((a, b) => a.lastOrderTs - b.lastOrderTs); }
 function renderLapsed() {
   const el = document.getElementById('lapsed-list'); if (!el) return; const l = lapsedList();
@@ -6499,7 +7094,7 @@ function renderLapsed() {
     return `<div class="flex items-center justify-between gap-2 bg-[#f7efe3] rounded-xl px-3 py-2 text-xs"><span class="font-extrabold">${v.phone} <span class="font-normal text-gray-500">• ${d} ቀን • ⭐${v.points || 0}</span></span><span class="flex gap-1.5"><a href="tel:${v.phone}" class="bg-white shadow-sm px-2.5 py-1 rounded-lg">📞</a><a href="sms:${v.phone}?body=${body}" class="bg-[#fdf4df] px-2.5 py-1 rounded-lg">💬</a></span></div>`; }).join('') : '<p class="text-xs text-gray-500">የጠፋ ደንበኛ የለም 🎉</p>';
 }
 function copyLapsed() { const t = lapsedList().map(v => v.phone).join('\n'); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => showToast('📋 ' + lapsedList().length + ' ቁጥሮች ተቀድተዋል')).catch(() => showToast(t || 'ዝርዝር ባዶ ነው')); }
-setInterval(() => { if (!loyaltyWatching && db && typeof isAnyStaff === 'function' && isAnyStaff()) { loyaltyWatching = true; db.ref('loyalty').on('value', sn => { loyaltyCache = sn.val() || {}; renderLapsed(); }, () => { loyaltyWatching = false; }); } }, 3000);
+setInterval(() => { if (!loyaltyWatching && !window._serverSyncAvailable && db && typeof isAnyStaff === 'function' && isAnyStaff()) { loyaltyWatching = true; db.ref('loyalty').on('value', sn => { loyaltyCache = sn.val() || {}; renderLapsed(); }, () => { loyaltyWatching = false; }); } }, 3000);
 const _confirmPaid = confirmTablePaid;
 confirmTablePaid = function (id) { _confirmPaid(id); awardLoyalty(id); };
 const _openCashierModal = openCashierTableModal;
@@ -6635,7 +7230,7 @@ function renderPhoneInputs() {
 }
 const _setPeople = setPeople; setPeople = function (d) { _setPeople(d); renderPhoneInputs(); };
 (function () { const h = document.getElementById('draw-hint'); if (h && !document.getElementById('phones-extra')) h.insertAdjacentHTML('beforebegin', '<div id="phones-extra" class="mt-2 space-y-1.5"></div>'); renderPhoneInputs();
-  setInterval(() => { const el = document.getElementById('cust-phone'); if (el && normPhone(el.value) && db && !isAnyStaff() && !window._revealing && document.visibilityState === 'visible') lookupMyPoints(); }, 10000); })();
+  setInterval(() => { const el = document.getElementById('cust-phone'); if (el && normPhone(el.value) && (db || window._serverSyncAvailable) && !isAnyStaff() && !window._revealing && document.visibilityState === 'visible') lookupMyPoints(); }, 10000); })();
 </script>
 <style>
 /* ===== Darik Unboxed Editorial System v4: Tonal Layering Across Entire Page ===== */
@@ -6774,7 +7369,13 @@ let staffCache = {}, finState = {}, curEmp = null, lastAct = 0, posWatchDay = ''
 const dayKey = t => { const d = new Date(t || Date.now()); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const esc = v => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 async function empPinHash(id, pin) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('darik|' + id + '|' + pin)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
-function audit(action, detail, empOverride) { try { if (db) db.ref('audit').push({ ts: Date.now(), emp: empOverride || (curEmp ? curEmp.name : '—'), action, detail: detail || '' }); } catch (e) {} }
+function audit(action, detail, empOverride) {
+  try {
+    const rec = { ts: Date.now(), emp: empOverride || (curEmp ? curEmp.name : '—'), action, detail: detail || '' };
+    if (window._serverSyncAvailable) serverAux('audit', { action: 'push', data: rec });
+    else if (db) db.ref('audit').push(rec);
+  } catch (e) {}
+}
 function updEmpBar() { const e = document.getElementById('emp-name'); if (e) e.textContent = curEmp ? curEmp.name : '—'; }
 function requireEmployee(cb) {
   if (!Object.keys(staffCache).length) { curEmp = curEmp || { id: 'owner', name: 'ባለቤት (PIN አልተዘጋጀም)' }; updEmpBar(); return cb(); }
@@ -6786,10 +7387,22 @@ async function empPinSubmit() {
   for (const [id, st] of Object.entries(staffCache)) { if (await empPinHash(id, pin) === st.h) { hit = { id, name: st.name }; break; } }
   if (!hit) { document.getElementById('emp-pin-err').textContent = '❌ PIN ትክክል አይደለም'; return; }
   curEmp = hit; lastAct = Date.now(); updEmpBar(); document.getElementById('modal-emp-pin').classList.add('hidden');
-  const r = db.ref('shifts/' + dayKey() + '/' + hit.id); r.once('value').then(sn => { if (!sn.val() || sn.val().out) r.set({ name: hit.name, in: Date.now(), out: null }); }); audit('login', hit.name);
+  if (window._serverSyncAvailable) {
+    serverAux('shift', { action: 'in', key: dayKey(), empId: hit.id, data: { name: hit.name, in: Date.now(), out: null } });
+  } else if (db) {
+    const r = db.ref('shifts/' + dayKey() + '/' + hit.id); r.once('value').then(sn => { if (!sn.val() || sn.val().out) r.set({ name: hit.name, in: Date.now(), out: null }); });
+  }
+  audit('login', hit.name);
   const cb = pinCb; pinCb = null; if (cb) cb();
 }
-function empLogout() { if (!curEmp) return; if (db && curEmp.id !== 'owner') db.ref('shifts/' + dayKey() + '/' + curEmp.id + '/out').set(Date.now()); audit('logout', curEmp.name); curEmp = null; updEmpBar(); showToast('👋 ወጥተዋል'); }
+function empLogout() {
+  if (!curEmp) return;
+  if (curEmp.id !== 'owner') {
+    if (window._serverSyncAvailable) serverAux('shift', { action: 'out', key: dayKey(), empId: curEmp.id });
+    else if (db) db.ref('shifts/' + dayKey() + '/' + curEmp.id + '/out').set(Date.now());
+  }
+  audit('logout', curEmp.name); curEmp = null; updEmpBar(); showToast('👋 ወጥተዋል');
+}
 /* payment: Waiter Name only (no password/PIN gate) */
 const _payBase = confirmTablePaid;
 confirmTablePaid = function (id) { openPayModal(id); };
@@ -6901,9 +7514,43 @@ function renderFin() {
   ${cl ? `<p class="font-extrabold text-emerald-800">✅ ቀኑ ተዘግቷል — የተቆጠረ ${money(cl.counted)} • ልዩነት ${money(cl.variance)} ETB (${esc(cl.by)})</p>` : `<p>የተቆጠረ ካሽ: <input id="fin-counted" type="number" class="w-24 rounded-lg px-2 py-1"> ብር <button onclick="finClose(${Math.round(expCash)})" class="ml-1 bg-emerald-700 text-white font-extrabold px-3 py-1 rounded-lg">ቀን ዝጋ</button></p>`}</div>`;
   setHtml(el, _h);
 }
-function finSet(k, v) { requireEmployee(() => db.ref('finance/' + dayKey() + '/' + k).set(v)); }
-function finAddExpense() { const dsc = document.getElementById('ex-desc').value.trim(), amt = Number(document.getElementById('ex-amt').value); if (!dsc || !(amt > 0)) return showToast('⚠️ ወጪውን እና ብሩን ይሙሉ'); requireEmployee(() => { db.ref('finance/' + dayKey() + '/expenses').push({ ts: Date.now(), desc: dsc, amt, by: curEmp.name }); audit('expense', dsc + ' ' + amt); }); }
-function finClose(expected) { const c = Number(document.getElementById('fin-counted').value); if (isNaN(c) || document.getElementById('fin-counted').value === '') return showToast('⚠️ የተቆጠረውን ካሽ ያስገቡ'); if (!confirm('ቀኑን ከዘጉ በኋላ መቀየር አይቻልም። ይዘጋ?')) return; requireEmployee(() => { db.ref('finance/' + dayKey() + '/close').set({ ts: Date.now(), counted: c, expected, variance: c - expected, by: curEmp.name }); audit('day_close', `counted ${c} expected ${expected}`); }); }
+function finSet(k, v) {
+  requireEmployee(() => {
+    finState[k] = v;
+    if (window._serverSyncAvailable) serverAux('finance', { action: 'set', key: dayKey(), field: k, data: v });
+    else if (db) db.ref('finance/' + dayKey() + '/' + k).set(v);
+    renderFin();
+  });
+}
+function finAddExpense() {
+  const dsc = document.getElementById('ex-desc').value.trim(), amt = Number(document.getElementById('ex-amt').value);
+  if (!dsc || !(amt > 0)) return showToast('⚠️ ወጪውን እና ብሩን ይሙሉ');
+  requireEmployee(() => {
+    const rec = { ts: Date.now(), desc: dsc, amt, by: curEmp.name };
+    if (window._serverSyncAvailable) {
+      finState.expenses = finState.expenses || {};
+      finState.expenses['exp_' + Date.now()] = rec;
+      serverAux('finance', { action: 'expense', key: dayKey(), data: rec });
+      renderFin();
+    } else if (db) {
+      db.ref('finance/' + dayKey() + '/expenses').push(rec);
+    }
+    audit('expense', dsc + ' ' + amt);
+  });
+}
+function finClose(expected) {
+  const c = Number(document.getElementById('fin-counted').value);
+  if (isNaN(c) || document.getElementById('fin-counted').value === '') return showToast('⚠️ የተቆጠረውን ካሽ ያስገቡ');
+  if (!confirm('ቀኑን ከዘጉ በኋላ መቀየር አይቻልም። ይዘጋ?')) return;
+  requireEmployee(() => {
+    const rec = { ts: Date.now(), counted: c, expected, variance: c - expected, by: curEmp.name };
+    finState.close = rec;
+    if (window._serverSyncAvailable) serverAux('finance', { action: 'set', key: dayKey(), field: 'close', data: rec });
+    else if (db) db.ref('finance/' + dayKey() + '/close').set(rec);
+    audit('day_close', `counted ${c} expected ${expected}`);
+    renderFin();
+  });
+}
 function finCsv() {
   const rows = [['time', 'table', 'employee', 'total', 'cash', 'cbe', 'telebirr', 'other']].concat(todaysPaid().map(o => { const p = o.payments || {}; return [new Date(o.paidTs || o.createdTs || 0).toLocaleTimeString(), o.table, o.paidBy || '', o.total, p.cash || '', p.cbe || '', p.telebirr || '', p.other || '']; }));
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n')], { type: 'text/csv' })); a.download = 'Darik_' + dayKey() + '.csv'; a.click();
@@ -6914,10 +7561,34 @@ function renderStaff() {
   el.innerHTML = `<h3 class="text-base font-extrabold text-emerald-950 mb-2">👥 ሰራተኞች እና PIN (ባለቤት ብቻ)</h3><div class="space-y-1.5 text-xs">${Object.entries(staffCache).map(([id, st]) => `<div class="flex justify-between items-center bg-[#f7efe3] rounded-xl px-3 py-2"><span class="font-bold">👤 ${esc(st.name)}</span><button onclick="staffDel('${id}')" class="text-red-600 font-bold">ሰርዝ</button></div>`).join('') || '<p class="text-gray-500">ሰራተኛ ገና አልተጨመረም — PIN እስኪጨመር ማንም ያለ PIN ይሠራል</p>'}</div>
   <div class="flex gap-1.5 mt-2"><input id="st-name" placeholder="ስም" class="flex-1 rounded-xl px-2.5 py-1.5 text-xs"><input id="st-pin" type="password" inputmode="numeric" maxlength="8" placeholder="PIN (4-8 ቁጥር)" class="w-32 rounded-xl px-2.5 py-1.5 text-xs"><button onclick="staffAdd()" class="brand-gradient text-white text-xs font-extrabold px-3 rounded-xl">+ ጨምር</button></div>`;
 }
-async function staffAdd() { const name = document.getElementById('st-name').value.trim(), pin = document.getElementById('st-pin').value.trim(); if (!name || !/^\d{4,8}$/.test(pin)) return showToast('⚠️ ስም እና 4-8 ቁጥር PIN ያስገቡ'); const r = db.ref('staff_pins').push(); await r.set({ name, h: await empPinHash(r.key, pin) }); audit('staff_add', name); showToast('✅ ' + name + ' ተጨምሯል'); }
-function staffDel(id) { if (confirm('ይሰረዝ?')) { audit('staff_del', (staffCache[id] || {}).name); db.ref('staff_pins/' + id).remove(); } }
+async function staffAdd() {
+  const name = document.getElementById('st-name').value.trim(), pin = document.getElementById('st-pin').value.trim();
+  if (!name || !/^\d{4,8}$/.test(pin)) return showToast('⚠️ ስም እና 4-8 ቁጥር PIN ያስገቡ');
+  if (window._serverSyncAvailable) {
+    const id = 'st_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    const h = await empPinHash(id, pin);
+    staffCache[id] = { name, h };
+    await serverAux('staff_pin', { action: 'add', id, data: { name, h } });
+    renderStaff();
+  } else if (db) {
+    const r = db.ref('staff_pins').push();
+    await r.set({ name, h: await empPinHash(r.key, pin) });
+  }
+  audit('staff_add', name); showToast('✅ ' + name + ' ተጨምሯል');
+}
+function staffDel(id) {
+  if (!confirm('ይሰረዝ?')) return;
+  audit('staff_del', (staffCache[id] || {}).name);
+  if (window._serverSyncAvailable) {
+    delete staffCache[id];
+    serverAux('staff_pin', { action: 'del', key: id });
+    renderStaff();
+  } else if (db) {
+    db.ref('staff_pins/' + id).remove();
+  }
+}
 setInterval(() => {
-  if (!db || typeof isStaffUser !== 'function' || !isStaffUser(authUser)) return;
+  if (window._serverSyncAvailable || !db || typeof isStaffUser !== 'function' || !isStaffUser(authUser)) return;
   if (!posWatching) { posWatching = true; db.ref('staff_pins').on('value', sn => { staffCache = sn.val() || {}; renderStaff(); }, () => { posWatching = false; }); }
   if (posWatchDay !== dayKey()) { if (posWatchDay) db.ref('finance/' + posWatchDay).off(); posWatchDay = dayKey(); db.ref('finance/' + posWatchDay).on('value', sn => { finState = sn.val() || {}; renderFin(); }); }
 }, 3000);
@@ -7125,7 +7796,19 @@ function renderStock() {
 }
 function invAdd() { const n = document.getElementById('iv-name').value.trim(), u = document.getElementById('iv-unit').value.trim(); if (!n || !u) return showToast('⚠️ ስም እና መለኪያ ያስገቡ'); requireEmployee(() => { db.ref('inventory/items').push({ name: n, unit: u, qty: Number(document.getElementById('iv-qty').value) || 0, min: Number(document.getElementById('iv-min').value) || 0, cost: Number(document.getElementById('iv-cost').value) || 0 }); audit('stock_add', n); }); }
 function invAdj(id, sign) { const v = prompt((sign > 0 ? 'የገባ ብዛት (' : 'የሚቀነስ ብዛት (ብክነት/ማስተካከያ) (') + (invItems[id] || {}).unit + ')?'); const q = Number(v); if (!(q > 0)) return; const reason = sign > 0 ? 'ግዢ' : (prompt('ምክንያት?') || 'ማስተካከያ'); requireEmployee(() => { db.ref('inventory/items/' + id + '/qty').transaction(x => (Number(x) || 0) + sign * q); db.ref('inventory/log').push({ ts: Date.now(), ing: id, delta: sign * q, reason, by: curEmp.name }); audit('stock_adjust', `${(invItems[id] || {}).name} ${sign * q} ${reason}`); }); }
-function invDel(id) { if (confirm('ይሰረዝ?')) requireEmployee(() => { audit('stock_del', (invItems[id] || {}).name); db.ref('inventory/items/' + id).remove(); }); }
+function invDel(id) {
+  if (!confirm('ይሰረዝ?')) return;
+  requireEmployee(() => {
+    audit('stock_del', (invItems[id] || {}).name);
+    if (window._serverSyncAvailable) {
+      delete invItems[id];
+      serverAux('inventory', { action: 'del_item', key: id });
+      if (currentTab === 'stock') renderStock();
+    } else if (db) {
+      db.ref('inventory/items/' + id).remove();
+    }
+  });
+}
 function invSaveRecipe() { const id = document.getElementById('rc-item').value, r = {}; document.querySelectorAll('#stock-body input[data-ing]').forEach(i => { const q = Number(i.value); if (q > 0) r[i.dataset.ing] = q; }); requireEmployee(() => { db.ref('inventory/recipes/' + id).set(Object.keys(r).length ? r : null); audit('recipe_save', id); showToast('💾 ተቀምጧል'); }); }
 function invDeduct(o) {
   if (!db || o.invDone) return; const need = {}; (o.items || []).forEach(i => { const r = invRecipes[i.id]; if (r) Object.entries(r).forEach(([k, q]) => need[k] = (need[k] || 0) + q * i.qty); }); const ks = Object.keys(need); if (!ks.length) return; o.invDone = true; saveSharedState();
@@ -7134,7 +7817,7 @@ function invDeduct(o) {
 const _payFin = payFinalize; payFinalize = function () { const id = payOrderId; _payFin(); const o = sharedState.orders.find(x => x.id === id); if (o && o.status === 'paid') invDeduct(o); };
 const _ra3 = renderAllViews; renderAllViews = function () { _ra3(); if (currentTab === 'live') renderLive(); if (currentTab === 'stock') renderStock(); };
 setInterval(() => {
-  if (!db || typeof isStaffUser !== 'function' || !isStaffUser(authUser)) return;
+  if (window._serverSyncAvailable || !db || typeof isStaffUser !== 'function' || !isStaffUser(authUser)) return;
   if (!invWatching) { invWatching = true; const w = (p, cb, q) => (q || db.ref(p)).on('value', sn => { cb(sn.val() || {}); }, () => { invWatching = false; });
     w('inventory/items', v => { invItems = v; if (currentTab === 'stock' && !document.activeElement.matches('input,select')) renderStock(); else { const b = document.getElementById('badge-stock'), l = lowStock().length; if (b) { b.textContent = l; b.classList.toggle('hidden', !l); } } });
     w('inventory/recipes', v => { invRecipes = v; }); w('inventory/log', v => { invLog = v; }, db.ref('inventory/log').limitToLast(15)); w('audit', v => { auditLog = v; }, db.ref('audit').limitToLast(25)); }
@@ -7493,12 +8176,11 @@ async function triggerGroupDrawOnOrder(o, forceVerified) {
   let primaryDraw = null;
 
   let hadCooldownOnly = false;
-  if (phones.length && db) {
+  if (phones.length && (db || window._serverSyncAvailable)) {
     try {
       const shuffled = phones.map(p => [Math.random(), p]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
       for (const p of shuffled) {
-        const ref = db.ref('loyalty/' + p);
-        const v = (await ref.once('value')).val() || {};
+        const v = (await getLoyaltyRecord(p)) || {};
         if (now - (v.lastDrawTs || 0) >= LOYALTY.COOLDOWN_MS) {
           let won = 0;
           for (let i = 0; i < chances; i++) if (winsLeft > 0 && Math.random() < LOYALTY.WIN_CHANCE) { won++; winsLeft--; }
@@ -7512,13 +8194,13 @@ async function triggerGroupDrawOnOrder(o, forceVerified) {
             lastDrawTs: now,
             lastDraw: { ts: now, chances, won, claimed: won === 0 }
           };
-          await ref.set(rec);
+          await saveLoyaltyRecord(p, rec);
           if (!primaryDraw) primaryDraw = { key: p, ts: now, won, chances };
         } else {
           hadCooldownOnly = true;
         }
       }
-    } catch (e) { console.warn('instant group draw fb err', e); }
+    } catch (e) { console.warn('instant group draw err', e); }
   }
 
   if (!primaryDraw && !hadCooldownOnly) {
@@ -7540,9 +8222,9 @@ async function triggerGroupDrawOnOrder(o, forceVerified) {
 revealDraw = function (p, ts, won, chances) { openWheel(p, ts, won, chances); };
 async function openWheelPage() {
   const p = getCustPhone();
-  if (p && db) {
+  if (p && (db || window._serverSyncAvailable)) {
     try {
-      const v = (await db.ref('loyalty/' + p).once('value')).val() || {}, ld = v.lastDraw;
+      const v = (await getLoyaltyRecord(p)) || {}, ld = v.lastDraw;
       let seen = false;
       try { seen = ld && localStorage.getItem('darik_rev_' + p + ld.ts) === '1'; } catch (e) {}
       if (ld && Date.now() - ld.ts < 86400000 && !seen) return openWheel(p, ld.ts, ld.won || 0, ld.chances || 1);
@@ -7571,9 +8253,9 @@ async function openWheelPage() {
     }
   }
   let seenPhone = false;
-  if (p && db) {
+  if (p && (db || window._serverSyncAvailable)) {
     try {
-      const v = (await db.ref('loyalty/' + p).once('value')).val() || {}, ld = v.lastDraw;
+      const v = (await getLoyaltyRecord(p)) || {}, ld = v.lastDraw;
       seenPhone = !!(ld && Date.now() - ld.ts < 86400000 && localStorage.getItem('darik_rev_' + p + ld.ts) === '1');
     } catch (e) {}
   }
@@ -7608,21 +8290,103 @@ function stockOp(type, id) {
 function stockOpSubmit() {
   const { type, id } = SO || {}, v = invItems[id]; if (!v) return; const err = m => { document.getElementById('so-err').textContent = '❌ ' + m; }, val = i => (document.getElementById(i) || {}).value, q = Number(val('so-qty')); if (!(q > 0)) return err('ብዛት ያስገቡ');
   const q0 = itQty(v), norm = x => { x.store = q0.store; x.kitchen = q0.kitchen; x.bar = q0.bar; if ('qty' in x) x.qty = null; return x; };
-  requireEmployee(() => { const by = curEmp.name, ts = Date.now(), log = (loc, delta, reason) => db.ref('inventory/log').push({ ts, ing: id, delta, loc, reason, by });
-    if (type === 'buy') { const amt = Number(val('so-amt')); if (!(amt >= 0) || val('so-amt') === '') return err('የከፈሉትን ብር ያስገቡ'); const note = val('so-note') || '', src = val('so-src');
-      db.ref('inventory/items/' + id).transaction(x => { x = x || {}; const t = Math.max(0, itTotal(x)), c0 = Number(x.cost) || 0; norm(x); x.store += q; x.cost = (t * c0 + amt) / (t + q); return x; });
-      db.ref('finance/' + dayKey() + '/expenses').push({ ts, desc: `ግዢ: ${v.name} ${q} ${v.unit}${note ? ' (' + note + ')' : ''}`, amt, by, kind: 'purchase', ing: id, src }); log('store', q, 'ግዢ ' + note); audit('stock_buy', `${v.name} ${q} ${v.unit} ${amt} ETB`); }
-    else if (type === 'issue') { if (q > q0.store) return err('መጋዘን ውስጥ ' + q0.store.toFixed(1) + ' ብቻ ነው ያለው'); const to = val('so-to');
-      db.ref('inventory/items/' + id).transaction(x => { x = x || {}; norm(x); x.store -= q; x[to] += q; return x; }); log(to, q, 'ከመጋዘን ወደ ' + LOC[to]); audit('stock_issue', `${v.name} ${q} → ${to}`); }
-    else { const loc = val('so-loc'), sg = Number(val('so-sign')), note = val('so-note') || 'ማስተካከያ'; db.ref('inventory/items/' + id).transaction(x => { x = x || {}; norm(x); x[loc] += sg * q; return x; }); log(loc, sg * q, note); audit('stock_adjust', `${v.name} ${sg * q} ${note}`); }
-    document.getElementById('modal-stock-op').classList.add('hidden'); showToast('✅ ተመዝግቧል'); });
+  requireEmployee(() => {
+    const by = curEmp.name, ts = Date.now();
+    const log = (loc, delta, reason) => {
+      const entry = { ts, ing: id, delta, loc, reason, by };
+      if (window._serverSyncAvailable) serverAux('inventory', { action: 'log', data: entry });
+      else if (db) db.ref('inventory/log').push(entry);
+    };
+    const saveItem = (next) => {
+      invItems[id] = next;
+      if (window._serverSyncAvailable) serverAux('inventory', { action: 'set_item', key: id, data: next });
+    };
+    if (type === 'buy') {
+      const amt = Number(val('so-amt')); if (!(amt >= 0) || val('so-amt') === '') return err('የከፈሉትን ብር ያስገቡ');
+      const note = val('so-note') || '', src = val('so-src');
+      const expRec = { ts, desc: `ግዢ: ${v.name} ${q} ${v.unit}${note ? ' (' + note + ')' : ''}`, amt, by, kind: 'purchase', ing: id, src };
+      if (window._serverSyncAvailable) {
+        const x = norm({ ...v }); const t = Math.max(0, itTotal(x)), c0 = Number(x.cost) || 0;
+        x.store += q; x.cost = (t * c0 + amt) / (t + q);
+        saveItem(x);
+        finState.expenses = finState.expenses || {};
+        finState.expenses['exp_' + ts] = expRec;
+        serverAux('finance', { action: 'expense', key: dayKey(), data: expRec });
+      } else if (db) {
+        db.ref('inventory/items/' + id).transaction(x => { x = x || {}; const t = Math.max(0, itTotal(x)), c0 = Number(x.cost) || 0; norm(x); x.store += q; x.cost = (t * c0 + amt) / (t + q); return x; });
+        db.ref('finance/' + dayKey() + '/expenses').push(expRec);
+      }
+      log('store', q, 'ግዢ ' + note); audit('stock_buy', `${v.name} ${q} ${v.unit} ${amt} ETB`);
+    } else if (type === 'issue') {
+      if (q > q0.store) return err('መጋዘን ውስጥ ' + q0.store.toFixed(1) + ' ብቻ ነው ያለው');
+      const to = val('so-to');
+      if (window._serverSyncAvailable) {
+        const x = norm({ ...v }); x.store -= q; x[to] += q; saveItem(x);
+      } else if (db) {
+        db.ref('inventory/items/' + id).transaction(x => { x = x || {}; norm(x); x.store -= q; x[to] += q; return x; });
+      }
+      log(to, q, 'ከመጋዘን ወደ ' + LOC[to]); audit('stock_issue', `${v.name} ${q} → ${to}`);
+    } else {
+      const loc = val('so-loc'), sg = Number(val('so-sign')), note = val('so-note') || 'ማስተካከያ';
+      if (window._serverSyncAvailable) {
+        const x = norm({ ...v }); x[loc] += sg * q; saveItem(x);
+      } else if (db) {
+        db.ref('inventory/items/' + id).transaction(x => { x = x || {}; norm(x); x[loc] += sg * q; return x; });
+      }
+      log(loc, sg * q, note); audit('stock_adjust', `${v.name} ${sg * q} ${note}`);
+    }
+    document.getElementById('modal-stock-op').classList.add('hidden');
+    if (currentTab === 'stock') renderStock();
+    showToast('✅ ተመዝግቧል');
+  });
 }
-function invAdd() { const n = document.getElementById('iv-name').value.trim(), u = document.getElementById('iv-unit').value.trim(); if (!n || !u) return showToast('⚠️ ስም እና መለኪያ ያስገቡ'); requireEmployee(() => { db.ref('inventory/items').push({ name: n, unit: u, store: 0, kitchen: 0, bar: 0, min: Number(document.getElementById('iv-min').value) || 0, cost: 0 }); audit('stock_add', n); }); }
-function exAdd() { const d = document.getElementById('ex-desc2').value.trim(), a = Number(document.getElementById('ex-amt2').value), src = document.getElementById('ex-src2').value; if (!d || !(a > 0)) return showToast('⚠️ ወጪውን እና ብሩን ይሙሉ'); requireEmployee(() => { db.ref('finance/' + dayKey() + '/expenses').push({ ts: Date.now(), desc: d, amt: a, by: curEmp.name, kind: 'other', src }); audit('expense', d + ' ' + a); document.getElementById('ex-desc2').value = ''; document.getElementById('ex-amt2').value = ''; showToast('✅ ወጪ ተመዝግቧል'); }); }
+function invAdd() {
+  const n = document.getElementById('iv-name').value.trim(), u = document.getElementById('iv-unit').value.trim();
+  if (!n || !u) return showToast('⚠️ ስም እና መለኪያ ያስገቡ');
+  requireEmployee(() => {
+    const rec = { name: n, unit: u, store: 0, kitchen: 0, bar: 0, min: Number(document.getElementById('iv-min').value) || 0, cost: 0 };
+    if (window._serverSyncAvailable) {
+      const id = 'ing_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      invItems[id] = rec;
+      serverAux('inventory', { action: 'add_item', id, data: rec });
+      if (currentTab === 'stock') renderStock();
+    } else if (db) {
+      db.ref('inventory/items').push(rec);
+    }
+    audit('stock_add', n);
+  });
+}
+function exAdd() {
+  const d = document.getElementById('ex-desc2').value.trim(), a = Number(document.getElementById('ex-amt2').value), src = document.getElementById('ex-src2').value;
+  if (!d || !(a > 0)) return showToast('⚠️ ወጪውን እና ብሩን ይሙሉ');
+  requireEmployee(() => {
+    const rec = { ts: Date.now(), desc: d, amt: a, by: curEmp.name, kind: 'other', src };
+    if (window._serverSyncAvailable) {
+      finState.expenses = finState.expenses || {};
+      finState.expenses['exp_' + rec.ts] = rec;
+      serverAux('finance', { action: 'expense', key: dayKey(), data: rec });
+      if (currentTab === 'stock') renderStock();
+    } else if (db) {
+      db.ref('finance/' + dayKey() + '/expenses').push(rec);
+    }
+    audit('expense', d + ' ' + a); document.getElementById('ex-desc2').value = ''; document.getElementById('ex-amt2').value = ''; showToast('✅ ወጪ ተመዝግቧል');
+  });
+}
 function invDeduct(o) {
-  if (!db || o.invDone) return; const need = {}; (o.items || []).forEach(i => { const r = invRecipes[i.id]; if (!r) return; const loc = i.cat === 'drink' ? 'bar' : 'kitchen'; Object.entries(r).forEach(([k, q]) => { const key = k + '|' + loc; need[key] = (need[key] || 0) + q * i.qty; }); });
+  if ((!db && !window._serverSyncAvailable) || o.invDone) return;
+  const need = {}; (o.items || []).forEach(i => { const r = invRecipes[i.id]; if (!r) return; const loc = i.cat === 'drink' ? 'bar' : 'kitchen'; Object.entries(r).forEach(([k, q]) => { const key = k + '|' + loc; need[key] = (need[key] || 0) + q * i.qty; }); });
   const ks = Object.keys(need); if (!ks.length) return; o.invDone = true; markLocalOrderMutation(o, o.status === 'paid'); saveSharedState();
-  ks.forEach(key => { const [k, loc] = key.split('|'); db.ref('inventory/items/' + k).transaction(x => { if (!x) return x; const q0 = itQty(x); x.store = q0.store; x.kitchen = q0.kitchen; x.bar = q0.bar; x[loc] = q0[loc] - need[key]; if ('qty' in x) x.qty = null; return x; }); db.ref('inventory/log').push({ ts: Date.now(), ing: k, delta: -need[key], loc, reason: 'ሽያጭ ' + o.id, by: o.paidBy || o.waiterName || (curEmp ? curEmp.name : '—') }); });
+  ks.forEach(key => {
+    const [k, loc] = key.split('|');
+    const logRec = { ts: Date.now(), ing: k, delta: -need[key], loc, reason: 'ሽያጭ ' + o.id, by: o.paidBy || o.waiterName || (curEmp ? curEmp.name : '—') };
+    if (window._serverSyncAvailable) {
+      const x = invItems[k];
+      if (x) { const q0 = itQty(x); x.store = q0.store; x.kitchen = q0.kitchen; x.bar = q0.bar; x[loc] = q0[loc] - need[key]; if ('qty' in x) x.qty = null; serverAux('inventory', { action: 'set_item', key: k, data: x }); }
+      serverAux('inventory', { action: 'log', data: logRec });
+    } else if (db) {
+      db.ref('inventory/items/' + k).transaction(x => { if (!x) return x; const q0 = itQty(x); x.store = q0.store; x.kitchen = q0.kitchen; x.bar = q0.bar; x[loc] = q0[loc] - need[key]; if ('qty' in x) x.qty = null; return x; }); db.ref('inventory/log').push(logRec);
+    }
+  });
 }
 function renderStock() {
   const el = document.getElementById('stock-body'); if (!el) return; const ent = Object.entries(invItems), low = lowStock(), val = ent.reduce((a, [, v]) => a + itTotal(v) * (Number(v.cost) || 0), 0), ex = Object.entries((finState || {}).expenses || {}), exT = ex.reduce((a, [, e]) => a + (Number(e.amt) || 0), 0);
@@ -7665,9 +8429,19 @@ function availCard() {
 }
 /* per-item deduction when the item is prepared (ready); remaining items at payment/delivery */
 function invDeductItems(o, pred) {
-  if (!db) return; const need = {}, marked = []; (o.items || []).forEach(i => { if (i.invDone || !pred(i)) return; const mid = itemMid(i), r = mid && invRecipes[mid]; if (!r) return; marked.push(i); const loc = i.cat === 'drink' ? 'bar' : 'kitchen'; Object.entries(r).forEach(([k, q]) => { const key = k + '|' + loc; need[key] = (need[key] || 0) + q * (i.qty || 1); }); });
+  if ((!db && !window._serverSyncAvailable)) return; const need = {}, marked = []; (o.items || []).forEach(i => { if (i.invDone || !pred(i)) return; const mid = itemMid(i), r = mid && invRecipes[mid]; if (!r) return; marked.push(i); const loc = i.cat === 'drink' ? 'bar' : 'kitchen'; Object.entries(r).forEach(([k, q]) => { const key = k + '|' + loc; need[key] = (need[key] || 0) + q * (i.qty || 1); }); });
   const ks = Object.keys(need); if (!ks.length) return; marked.forEach(i => { i.invDone = true; }); markLocalOrderMutation(o, o.status === 'paid'); saveSharedState();
-  ks.forEach(key => { const [k, loc] = key.split('|'); db.ref('inventory/items/' + k).transaction(x => { if (!x) return x; const q0 = itQty(x); x.store = q0.store; x.kitchen = q0.kitchen; x.bar = q0.bar; x[loc] = q0[loc] - need[key]; if ('qty' in x) x.qty = null; return x; }); db.ref('inventory/log').push({ ts: Date.now(), ing: k, delta: -need[key], loc, reason: 'ሽያጭ ' + o.id, by: o.paidBy || o.waiterName || (curEmp ? curEmp.name : '—') }); });
+  ks.forEach(key => {
+    const [k, loc] = key.split('|');
+    const logRec = { ts: Date.now(), ing: k, delta: -need[key], loc, reason: 'ሽያጭ ' + o.id, by: o.paidBy || o.waiterName || (curEmp ? curEmp.name : '—') };
+    if (window._serverSyncAvailable) {
+      const x = invItems[k];
+      if (x) { const q0 = itQty(x); x.store = q0.store; x.kitchen = q0.kitchen; x.bar = q0.bar; x[loc] = q0[loc] - need[key]; if ('qty' in x) x.qty = null; serverAux('inventory', { action: 'set_item', key: k, data: x }); }
+      serverAux('inventory', { action: 'log', data: logRec });
+    } else if (db) {
+      db.ref('inventory/items/' + k).transaction(x => { if (!x) return x; const q0 = itQty(x); x.store = q0.store; x.kitchen = q0.kitchen; x.bar = q0.bar; x[loc] = q0[loc] - need[key]; if ('qty' in x) x.qty = null; return x; }); db.ref('inventory/log').push(logRec);
+    }
+  });
 }
 invDeduct = function (o) { invDeductItems(o, () => true); };
 const _mirS = markItemReady;
@@ -7680,7 +8454,7 @@ const _wq = wQty; wQty = function (id, d) { if (d > 0 && isSoldOutId(id)) { show
 /* staff device: compute, publish to customers, alert */
 let _prevSold = null, _prevLow = null, _availJson = '';
 setInterval(() => {
-  if (!db || typeof isStaffUser !== 'function' || !isStaffUser(authUser) || !sharedState.orders) return; const a = computeAvail(), j = JSON.stringify({ s: a.sold, f: a.few });
+  if ((!db && !window._serverSyncAvailable) || typeof isStaffUser !== 'function' || !isStaffUser(authUser) || !sharedState.orders) return; const a = computeAvail(), j = JSON.stringify({ s: a.sold, f: a.few });
   const low = new Set(lowStock().map(([id]) => id)), sold = new Set(Object.keys(a.sold));
   if (_prevSold) {
     const _nw = [...sold].filter(id => !_prevSold.has(id));
@@ -7702,7 +8476,8 @@ setInterval(() => {
     _availJson = j;
     window._avail = { sold: a.sold, few: a.few };
     sharedState.avail = window._avail;
-    try { delete pubCache.cfg; publishMirrors(); } catch (e) {}
+    if (window._serverSyncAvailable) { serverAux('avail', { action: 'set', data: window._avail }); }
+    else { try { delete pubCache.cfg; publishMirrors(); } catch (e) {} }
     if (currentTab === 'customer' || currentTab === 'stock' || currentTab === 'cashier') {
       renderAllViews();
     }
@@ -7731,7 +8506,7 @@ function mergeOrders(remote, local) {
       }
     });
     li.forEach(i => { const ri = r.items.find(x => x.uid === i.uid); if (!ri) return; ['ready', 'served', 'invDone', 'printed'].forEach(f => { if (ri[f]) i[f] = true; }); ['prepTs', 'readyTs', 'collectedTs', 'servedTs', 'collectedBy', 'servedBy'].forEach(f => { if (!i[f] && ri[f]) i[f] = ri[f]; }); if ((STAGE_RANK[ri.stage] || 0) > (STAGE_RANK[i.stage] || 0)) i.stage = ri.stage; });
-    const lp = normalizeArray(l.pendingItems), hp = new Set(lp.map(i => i.uid)); r.pendingItems.forEach(ri => { if (!hp.has(ri.uid) && !li.some(i => i.uid === ri.uid)) lp.push(ri); });
+    const lp = normalizeArray(l.pendingItems).filter(x => x && !li.some(i => i.uid === x.uid)), hp = new Set(lp.map(i => i.uid)); r.pendingItems.forEach(ri => { if (!hp.has(ri.uid) && !li.some(i => i.uid === ri.uid)) lp.push(ri); });
     Object.keys(r).forEach(k => { if (!(k in l)) l[k] = r[k]; });
     if (r.waiterName && !l.waiterName) l.waiterName = r.waiterName;
     if (r.paidBy && !l.paidBy) l.paidBy = r.paidBy;
@@ -8062,11 +8837,18 @@ const _ac = availCard; availCard = function () { return strictCard() + _ac(); };
 function invStrictToggle() {
   const on = !!(invSettings && invSettings.strict), u = untrackedItems().length;
   if (!on && u && !confirm(`አዘገጃጀት ያልገባላቸው ${u} ምርቶች ወዲያው "ያለቀ" ይሆናሉ። ይቀጥል?`)) return;
-  requireEmployee(() => { db.ref('inventory/settings/strict').set(!on); audit('strict_mode', !on ? 'on' : 'off'); showToast(!on ? '🔒 ጥብቅ ሁነታ በርቷል' : 'ጥብቅ ሁነታ ጠፍቷል'); });
+  requireEmployee(() => {
+    invSettings.strict = !on;
+    if (window._serverSyncAvailable) serverAux('inventory', { action: 'set_settings', field: 'strict', data: !on });
+    else if (db) db.ref('inventory/settings/strict').set(!on);
+    audit('strict_mode', !on ? 'on' : 'off');
+    if (currentTab === 'stock') renderStock();
+    showToast(!on ? '🔒 ጥብቅ ሁነታ በርቷል' : 'ጥብቅ ሁነታ ጠፍቷል');
+  });
 }
 const _sc = submitCustomerOrder;
 submitCustomerOrder = function () { const bad = Object.keys(cart).filter(id => cart[id] > 0 && isSoldOutId(id)); if (bad.length) { showToast('🚫 አልቀዋል: ' + bad.map(id => (MENU_ITEMS.find(m => m.id === id) || {}).am).join('፣ ') + ' — ከጋሪው ያስወግዱ'); return; } return _sc.apply(this, arguments); };
-setInterval(() => { if (!strictWatching && db && typeof isStaffUser === 'function' && isStaffUser(authUser)) { strictWatching = true; db.ref('inventory/settings').on('value', sn => { invSettings = sn.val() || {}; if (currentTab === 'stock') renderStock(); }, () => { strictWatching = false; }); } }, 3000);
+setInterval(() => { if (!strictWatching && !window._serverSyncAvailable && db && typeof isStaffUser === 'function' && isStaffUser(authUser)) { strictWatching = true; db.ref('inventory/settings').on('value', sn => { invSettings = sn.val() || {}; if (currentTab === 'stock') renderStock(); }, () => { strictWatching = false; }); } }, 3000);
 </script>
 <script>
 /* ===== Starter set: ingredients + ESTIMATED recipes (owner must verify) ===== */
@@ -8093,19 +8875,27 @@ const _ac3 = availCard; availCard = function () { return starterCard() + _ac3();
 async function invSeedStarter() {
   if (!confirm('መነሻ ስብስብ ይጫን? (ያሉ ዕቃዎች እና አዘገጃጀቶች አይነኩም)')) return;
   requireEmployee(async () => {
-    try { const ids = {}; Object.entries(invItems).forEach(([id, v]) => { ids[String(v.name).trim()] = id; });
-      for (const [name, unit, min] of STARTER_ING) { if (!ids[name]) { const r = db.ref('inventory/items').push(); await r.set({ name, unit, store: 0, kitchen: 0, bar: 0, min, cost: 0 }); ids[name] = r.key; } }
-      const upd = {}; let n = 0;
-      Object.entries(SR).forEach(([mid, str]) => { if (!MENU_ITEMS.some(m => m.id === mid)) return; if (invRecipes[mid] && Object.keys(invRecipes[mid]).length) return; const o = {}; str.split(',').forEach(p => { const k = p.lastIndexOf(':'), nm = p.slice(0, k), q = Number(p.slice(k + 1)); if (ids[nm] && q > 0) o[ids[nm]] = q; }); if (Object.keys(o).length) { upd['recipes/' + mid] = o; upd['est/' + mid] = true; n++; } });
-      await db.ref('inventory').update(upd); audit('starter_set', n + ' recipes'); showToast(`📥 ${n} አዘገጃጀቶች ተጨመሩ (ግምት) — ያረጋግጡ`);
+    try {
+      const n = await invSeedCore(invItems, invRecipes);
+      audit('starter_set', n + ' recipes'); showToast(`📥 ${n} አዘገጃጀቶች ተጨመሩ (ግምት) — ያረጋግጡ`);
     } catch (e) { console.warn(e); showToast('⚠️ መጫን አልተሳካም'); }
   });
 }
 function invSaveRecipe() {
   const id = document.getElementById('rc-item').value, r = {}; document.querySelectorAll('#stock-body input[data-ing]').forEach(i => { const q = Number(i.value); if (q > 0) r[i.dataset.ing] = q; });
-  requireEmployee(() => { db.ref('inventory/recipes/' + id).set(Object.keys(r).length ? r : null); db.ref('inventory/est/' + id).remove(); audit('recipe_save', id); showToast('💾 ተቀምጧል'); });
+  requireEmployee(() => {
+    if (window._serverSyncAvailable) {
+      if (Object.keys(r).length) invRecipes[id] = r; else delete invRecipes[id];
+      delete invEst[id];
+      serverAux('inventory', { action: 'set_recipe', key: id, data: Object.keys(r).length ? r : null });
+      if (currentTab === 'stock') renderStock();
+    } else if (db) {
+      db.ref('inventory/recipes/' + id).set(Object.keys(r).length ? r : null); db.ref('inventory/est/' + id).remove();
+    }
+    audit('recipe_save', id); showToast('💾 ተቀምጧል');
+  });
 }
-setInterval(() => { if (!estWatching && db && typeof isStaffUser === 'function' && isStaffUser(authUser)) { estWatching = true; db.ref('inventory/est').on('value', sn => { invEst = sn.val() || {}; }, () => { estWatching = false; }); } }, 3000);
+setInterval(() => { if (!estWatching && !window._serverSyncAvailable && db && typeof isStaffUser === 'function' && isStaffUser(authUser)) { estWatching = true; db.ref('inventory/est').on('value', sn => { invEst = sn.val() || {}; }, () => { estWatching = false; }); } }, 3000);
 </script>
 <script>
 /* ===== AUTO-PRINT: every order that reaches kitchen / barista prints by itself ===== */
@@ -8195,14 +8985,46 @@ setInterval(autoPrintScan, 2000);
 /* ===== Auto-load the estimated starter set once (owner device, only if no recipes exist yet) ===== */
 async function invSeedCore(items, recipes) {
   const ids = {}; Object.entries(items || {}).forEach(([id, v]) => { ids[String(v.name).trim()] = id; });
-  for (const [name, unit, min] of STARTER_ING) { if (!ids[name]) { const r = db.ref('inventory/items').push(); await r.set({ name, unit, store: 0, kitchen: 0, bar: 0, min, cost: 0 }); ids[name] = r.key; } }
-  const upd = {}; let n = 0;
-  Object.entries(SR).forEach(([mid, str]) => { if (!MENU_ITEMS.some(m => m.id === mid)) return; if (recipes && recipes[mid] && Object.keys(recipes[mid]).length) return; const o = {}; str.split(',').forEach(p => { const k = p.lastIndexOf(':'), nm = p.slice(0, k), q = Number(p.slice(k + 1)); if (ids[nm] && q > 0) o[ids[nm]] = q; }); if (Object.keys(o).length) { upd['recipes/' + mid] = o; upd['est/' + mid] = true; n++; } });
-  if (n) await db.ref('inventory').update(upd); return n;
+  const newItems = {};
+  for (const [name, unit, min] of STARTER_ING) {
+    if (!ids[name]) {
+      const itemObj = { name, unit, store: 0, kitchen: 0, bar: 0, min, cost: 0 };
+      if (window._serverSyncAvailable) {
+        const key = 'ing_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+        ids[name] = key; newItems[key] = itemObj; invItems[key] = itemObj;
+      } else if (db) {
+        const r = db.ref('inventory/items').push(); await r.set(itemObj); ids[name] = r.key;
+      }
+    }
+  }
+  const upd = {}, newRecipes = {}, newEst = {}; let n = 0;
+  Object.entries(SR).forEach(([mid, str]) => {
+    if (!MENU_ITEMS.some(m => m.id === mid)) return;
+    if (recipes && recipes[mid] && Object.keys(recipes[mid]).length) return;
+    const o = {};
+    str.split(',').forEach(p => { const k = p.lastIndexOf(':'), nm = p.slice(0, k), q = Number(p.slice(k + 1)); if (ids[nm] && q > 0) o[ids[nm]] = q; });
+    if (Object.keys(o).length) { upd['recipes/' + mid] = o; upd['est/' + mid] = true; newRecipes[mid] = o; newEst[mid] = true; invRecipes[mid] = o; invEst[mid] = true; n++; }
+  });
+  if (window._serverSyncAvailable) {
+    await serverAux('inventory', { action: 'seed_bulk', data: { items: newItems, recipes: newRecipes, est: newEst, starterDone: Date.now() } });
+    if (currentTab === 'stock') renderStock();
+  } else if (n && db) {
+    await db.ref('inventory').update(upd);
+  }
+  return n;
 }
 let _seedChecked = false;
 setInterval(async () => {
-  if (_seedChecked || !db || typeof isStaffUser !== 'function' || !isStaffUser(authUser) || emailRole(authUser) !== 'owner') return; _seedChecked = true;
+  if (_seedChecked || typeof isStaffUser !== 'function' || !isStaffUser(authUser)) return;
+  if (window._serverSyncAvailable) {
+    if (Object.keys(invRecipes || {}).length || (invSettings && invSettings.starterDone)) { _seedChecked = true; return; }
+    if (emailRole(authUser) !== 'owner' && getActivePinStaffRole() !== 'cashier') return;
+    _seedChecked = true;
+    const n = await invSeedCore(invItems || {}, {});
+    if (n) { audit('starter_auto', n + ' recipes'); showToast(`📥 ${n} አዘገጃጀቶች በራስ-ሰር ገቡ (ግምት) — ከሼፍ ጋር ያረጋግጡ`); }
+    return;
+  }
+  if (!db || emailRole(authUser) !== 'owner') return; _seedChecked = true;
   try { const [a, b, c] = await Promise.all(['inventory/items', 'inventory/recipes', 'inventory/settings/starterDone'].map(p => db.ref(p).once('value')));
     if (b.val() || c.val()) return;
     const tx = await db.ref('inventory/settings/starterDone').transaction(v => (v ? undefined : Date.now())); if (!tx.committed) return;
