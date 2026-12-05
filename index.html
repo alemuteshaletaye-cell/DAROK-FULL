@@ -1387,6 +1387,9 @@
             </div>
           </div>
 
+          <!-- Opt-In Group Draw Card (shown dynamically for eligible orders) -->
+          <div id="locked-group-draw-card"></div>
+
           <!-- One-Tap Payment Copy Accounts (Telebirr / CBE) -->
           <div id="locked-payment-copy"></div>
 
@@ -1556,6 +1559,17 @@
     <section id="view-waiter" class="view-section hidden">
       <div class="grid lg:grid-cols-3 gap-4">
         <div class="lg:col-span-2 space-y-3">
+          <div id="w-waiter-bar" class="bg-white rounded-2xl p-3 shadow-sm flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+              <span class="text-xs font-extrabold text-emerald-950 whitespace-nowrap">🧑‍🍳 አስተናጋጅ:</span>
+              <div id="w-waiter-chips" class="flex flex-wrap items-center gap-1.5"></div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <input id="w-new-waiter" type="text" placeholder="አዲስ አስተናጋጅ ስም..." class="w-36 rounded-xl px-2.5 py-1.5 text-xs font-bold" onkeydown="if(event.key==='Enter')quickAddWaiterFromPos()" />
+              <button type="button" onclick="quickAddWaiterFromPos()" class="brand-gradient text-white text-xs font-extrabold px-3 py-1.5 rounded-xl whitespace-nowrap">+ ጨምር</button>
+              <span id="w-cafe-code-pill" class="hidden sm:inline-flex items-center gap-1 bg-[#fdf4df] text-amber-950 text-[11px] font-extrabold px-2.5 py-1.5 rounded-xl whitespace-nowrap"></span>
+            </div>
+          </div>
           <div class="flex gap-2 bg-white rounded-2xl p-2 shadow-sm"><input id="w-table" oninput="renderWaiter()" type="number" min="1" placeholder="ጠረጴዛ # (ባዶ = Takeaway)" class="w-48 rounded-xl px-3 py-2 text-sm font-bold"><input id="w-search" type="search" oninput="wQuery=this.value;renderWaiterList()" placeholder="🔎 ፈልግ…" class="flex-1 rounded-xl px-3 py-2 text-sm"></div>
           <div id="w-existing"></div>
           <div id="w-chips" class="flex gap-1.5 overflow-x-auto no-scrollbar"></div>
@@ -1627,6 +1641,11 @@
               <p class="text-xs text-emerald-700">ጠረጴዛውን በመንካት ዝርዝር ሂሳብ ማየት፣ ተጨማሪ ትዕዛዝ ማጽደቅ እና ክፍያ መዝጋት ይችላሉ</p>
             </div>
             <div class="flex flex-wrap items-center gap-3 text-xs font-bold">
+              <div id="cashier-cafe-code-box" class="bg-[#fdf4df] text-amber-950 px-3 py-1.5 rounded-xl flex items-center gap-2 text-xs font-extrabold">
+                <span>🔐 የዛሬ የዕጣ Check-In ኮድ:</span>
+                <span id="cashier-cafe-code-val" class="font-mono text-sm text-emerald-950 tracking-wider">----</span>
+                <button type="button" onclick="rotateCafeCheckinCode()" class="bg-white hover:bg-[#ebdecb] text-emerald-950 px-2 py-0.5 rounded-lg text-[11px] font-extrabold shadow-sm">🔄 ቀይር</button>
+              </div>
               <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-emerald-500 inline-block"></span> ነጻ (Free)</span>
               <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-emerald-700 inline-block"></span> የተያዘ (Active)</span>
               <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-amber-500 inline-block"></span> ተጨማሪ ማረጋገጫ (Pending Add-on)</span>
@@ -1704,6 +1723,8 @@
             <div class="flex flex-wrap items-center gap-2">
               <label class="text-xs font-extrabold text-emerald-950">ጠረጴዛ ቁጥር:</label>
               <input type="number" id="walkin-table-input" min="1" max="50" placeholder="ለምሳሌ: 4" class="w-24 rounded-xl px-2.5 py-1.5 text-sm font-extrabold tabular-nums" />
+              <label class="text-xs font-extrabold text-emerald-950 ml-1">🧑‍🍳 አስተናጋጅ:</label>
+              <select id="walkin-waiter-select" class="rounded-xl px-2.5 py-1.5 text-xs font-extrabold text-emerald-950 min-w-[120px]"></select>
               <span class="text-xs text-emerald-700 font-semibold">(ባዶ ከተተወ Takeaway ይሆናል)</span>
             </div>
           </div>
@@ -1860,6 +1881,7 @@
           <div class="flex gap-2"><button onclick="requireEmployee(()=>{})" class="brand-gradient text-white text-xs font-extrabold px-4 py-2 rounded-xl whitespace-nowrap">🔐 PIN ግባ</button><button onclick="empLogout()" class="bg-[#f5ede0] hover:bg-[#ebdecb] text-emerald-950 text-xs font-extrabold px-4 py-2 rounded-xl whitespace-nowrap">ውጣ (ሰዓት ዝጋ)</button></div>
         </div>
         <div id="fin-card" class="bg-white rounded-2xl p-5 shadow-sm"></div>
+        <div id="waiter-roster-card" class="bg-white rounded-2xl p-5 shadow-sm"></div>
         <div id="staff-card" class="hidden bg-white rounded-2xl p-5 shadow-sm"></div>
 
         <!-- Google Staff Login -->
@@ -1965,13 +1987,14 @@
           </div>
         </div>
 
-        <!-- Quick Loyalty Phone Attach in Checkout -->
-        <div class="bg-white rounded-2xl p-3.5 shadow-sm">
+        <!-- Quick Loyalty & Mandatory Group Phones Attach in Checkout -->
+        <div class="bg-white rounded-2xl p-3.5 shadow-sm space-y-2">
           <div class="flex items-center justify-between gap-2">
-            <label for="sheet-phone-input" class="text-xs font-extrabold text-emerald-950">⭐ የነጥብ ስልክ (Optional)</label>
+            <label for="sheet-phone-input" class="text-xs font-extrabold text-emerald-950" id="sheet-phone-title">⭐ የነጥብ ስልክ (Optional)</label>
             <span id="sheet-phone-status" class="text-[11px] font-bold text-emerald-700">150 ETB = 1 ነጥብ</span>
           </div>
-          <input id="sheet-phone-input" type="tel" inputmode="numeric" placeholder="09XXXXXXXX (ለነጥብ እና ዕጣ)" oninput="syncSheetPhone(this.value)" class="mt-1.5 w-full rounded-xl px-3 py-2 text-sm font-bold tabular-nums" />
+          <input id="sheet-phone-input" type="tel" inputmode="numeric" placeholder="09XXXXXXXX (የሰው 1 ስልክ)" oninput="syncSheetPhone(this.value)" class="w-full rounded-xl px-3 py-2 text-sm font-bold tabular-nums" />
+          <div id="sheet-group-phones" class="space-y-1.5"></div>
         </div>
 
         <!-- Summary Box -->
@@ -2429,6 +2452,8 @@ let sharedState = {
   deliveryFee: 50,
   extraPrices: {},
   paymentAccounts: { ...DEFAULT_PAYMENT_ACCOUNTS },
+  waiters: [],
+  checkinCode: '',
   lastUpdated: Date.now()
 };
 
@@ -2589,16 +2614,98 @@ function normalizeArray(val) {
   return Object.values(val);
 }
 
+function getDeviceId() {
+  try {
+    let id = localStorage.getItem('darik_device_id');
+    if (!id) {
+      id = 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+      localStorage.setItem('darik_device_id', id);
+    }
+    return id;
+  } catch (e) {
+    if (!window._memDeviceId) window._memDeviceId = 'dev_' + Math.random().toString(36).slice(2, 10);
+    return window._memDeviceId;
+  }
+}
+
+function getCafeCheckinCode() {
+  let code = String((sharedState && sharedState.checkinCode) || '').trim();
+  if (!/^\d{4}$/.test(code) || code === '0000') {
+    try {
+      const saved = String(localStorage.getItem('darik_checkin_code') || '').trim();
+      if (/^\d{4}$/.test(saved) && saved !== '0000') code = saved;
+    } catch (e) {}
+  }
+  if (!/^\d{4}$/.test(code) || code === '0000') {
+    code = String(Math.floor(1000 + Math.random() * 9000));
+  }
+  if (sharedState && sharedState.checkinCode !== code) sharedState.checkinCode = code;
+  try { localStorage.setItem('darik_checkin_code', code); } catch (e) {}
+  return code;
+}
+
+function rotateCafeCheckinCode() {
+  const code = String(Math.floor(1000 + Math.random() * 9000));
+  sharedState.checkinCode = code;
+  try { localStorage.setItem('darik_checkin_code', code); } catch (e) {}
+  saveSharedState();
+  if (typeof renderCashierCafeCodeUi === 'function') renderCashierCafeCodeUi();
+  if (typeof renderWaiterBar === 'function') renderWaiterBar();
+  showToast(`🔐 አዲስ የዛሬ Check-In ኮድ: ${code}`);
+}
+
+function getUniqueValidPhones(list) {
+  const out = [], seen = new Set();
+  (Array.isArray(list) ? list : []).forEach(v => {
+    const p = typeof normPhone === 'function' ? normPhone(v) : String(v || '').trim();
+    if (p && !seen.has(p)) { seen.add(p); out.push(p); }
+  });
+  return out;
+}
+
+const _localOrderMutations = new Map();
+const _recentlyPaidIds = new Set();
+const _clearedCustomerOrders = new Set();
+let _staffTxChain = Promise.resolve();
+
+function markLocalOrderMutation(order, isPaid = false) {
+  if (!order || !order.id) return;
+  const snap = JSON.parse(JSON.stringify(order));
+  _localOrderMutations.set(order.id, { kind: isPaid || snap.status === 'paid' ? 'paid' : 'upsert', order: snap, ts: Date.now() });
+  if (isPaid || snap.status === 'paid') _recentlyPaidIds.add(order.id);
+}
+
+function persistCustomerLocalOrders() {
+  if (typeof syncMode !== 'undefined' && syncMode !== 'customer') return;
+  try {
+    const active = (sharedState.orders || []).filter(o => o && o.status !== 'paid' && !_clearedCustomerOrders.has(o.id));
+    sessionStorage.setItem('darik_cust_orders', JSON.stringify({ ts: Date.now(), orders: active }));
+  } catch (e) {}
+}
+
+function loadCustomerLocalOrders() {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem('darik_cust_orders') || 'null');
+    if (!raw || !Array.isArray(raw.orders) || Date.now() - (raw.ts || 0) > 900000) return [];
+    return raw.orders.filter(o => o && o.id && o.status !== 'paid' && !_clearedCustomerOrders.has(o.id));
+  } catch (e) { return []; }
+}
+
 function saveSharedState() {
   sharedState.lastUpdated = Date.now();
   const cleanOrders = (sharedState.orders || []).map(o => ({
     ...o,
-    items: o.items || [],
-    pendingItems: o.pendingItems || []
+    items: normalizeArray(o.items),
+    pendingItems: normalizeArray(o.pendingItems),
+    phones: normalizeArray(o.phones),
+    presenceCheckins: normalizeArray(o.presenceCheckins)
   }));
   const cleanAlerts = (sharedState.alerts || []).slice(0, 120);
   sharedState.alerts = cleanAlerts;
   const cleanHidden = sharedState.hiddenItemIds || [];
+  const cleanWaiters = [...new Set(normalizeArray(sharedState.waiters).map(w => String(w || '').trim()).filter(Boolean))];
+  sharedState.waiters = cleanWaiters;
+  const activeCode = isAnyStaff() ? getCafeCheckinCode() : String(sharedState.checkinCode || '');
 
   const payload = {
     orders: cleanOrders,
@@ -2611,6 +2718,8 @@ function saveSharedState() {
     deliveryFee: getDeliveryFee(),
     extraPrices: sharedState.extraPrices || {},
     paymentAccounts: getPaymentAccounts(),
+    waiters: cleanWaiters,
+    checkinCode: activeCode,
     lastUpdated: sharedState.lastUpdated
   };
 
@@ -2620,10 +2729,10 @@ function saveSharedState() {
       cleanOrders.forEach(o => { if (o && o.id) seenOrderIds.add(o.id); });
       cleanAlerts.forEach(a => { if (a && a.id) seenAlertIds.add(a.id); });
       const out = JSON.parse(JSON.stringify(isStaffUser(authUser)
-        ? { orders: payload.orders, alerts: payload.alerts, ratings: payload.ratings, hiddenItemIds: payload.hiddenItemIds, houseSpecial: payload.houseSpecial, itemImages: payload.itemImages, deliveryFee: payload.deliveryFee, extraPrices: payload.extraPrices, paymentAccounts: payload.paymentAccounts, lastUpdated: payload.lastUpdated }
-        : { orders: payload.orders, alerts: payload.alerts, ratings: payload.ratings, lastUpdated: payload.lastUpdated }));
+        ? { orders: payload.orders, alerts: payload.alerts, ratings: payload.ratings, hiddenItemIds: payload.hiddenItemIds, houseSpecial: payload.houseSpecial, itemImages: payload.itemImages, deliveryFee: payload.deliveryFee, extraPrices: payload.extraPrices, paymentAccounts: payload.paymentAccounts, waiters: payload.waiters, checkinCode: payload.checkinCode, lastUpdated: payload.lastUpdated }
+        : { orders: payload.orders, alerts: payload.alerts, ratings: payload.ratings, waiters: payload.waiters, checkinCode: payload.checkinCode, lastUpdated: payload.lastUpdated }));
 
-      dbRef.transaction(cur => {
+      _staffTxChain = _staffTxChain.catch(() => {}).then(() => dbRef.transaction(cur => {
         cur = (cur && typeof cur === 'object') ? cur : {};
         const mergedOrders = typeof mergeOrders === 'function' ? mergeOrders(cur.orders, out.orders) : out.orders;
 
@@ -2649,11 +2758,14 @@ function saveSharedState() {
           .sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0))
           .slice(0, 200);
 
+        const mergedWaiters = [...new Set([...normalizeArray(cur.waiters), ...normalizeArray(out.waiters)].map(w => String(w || '').trim()).filter(Boolean))];
         const nextState = {
           ...cur,
           orders: mergedOrders,
           alerts: mergedAlerts,
           ratings: mergedRatings,
+          waiters: mergedWaiters,
+          checkinCode: out.checkinCode || cur.checkinCode || activeCode,
           lastUpdated: Math.max(Number(cur.lastUpdated) || 0, Number(out.lastUpdated) || Date.now())
         };
 
@@ -2666,22 +2778,26 @@ function saveSharedState() {
           nextState.paymentAccounts = out.paymentAccounts;
         }
         return nextState;
-      }).then(() => {
+      })).then(() => {
         publishMirrors();
+        return { ok: true };
       }).catch(err => {
         console.error('Firebase atomic write error:', err);
+        return { ok: false, error: err && err.message };
       });
 
       publishMirrors();
       renderAllViews();
-      return Promise.resolve({ ok: true });
+      return _staffTxChain;
     } else {
+      persistCustomerLocalOrders();
       renderAllViews();
       return customerFlush();
     }
   }
 
   try { localStorage.setItem('darik_cafe_shared_v1', JSON.stringify(payload)); } catch (e) {}
+  persistCustomerLocalOrders();
   renderAllViews();
   return Promise.resolve({ ok: true });
 }
@@ -2700,6 +2816,10 @@ function computeIncomingSignature(orders, alerts, hidden, ratings, data) {
         o.id, o.status, o.table, o.createdTs, o.deliveryStatus || '', o.paymentStatus || '',
         o.driver || '', o.driverPhone || '', o.tip || 0, o.pendingTip || 0,
         o.seenKitchen ? 1 : 0, o.seenBarista ? 1 : 0, o.note || '', o.drawAllowed ? 1 : 0,
+        o.drawTriggered ? 1 : 0, o.drawInviteDismissed ? 1 : 0,
+        o.waiterName || '', o.paidBy || '', o.paidTs || 0,
+        o.presenceVerifiedCount || 0, normalizeArray(o.presenceCheckins).length,
+        normalizeArray(o.phones).join(','),
         (o.items || []).map(i => [i.uid, i.qty, i.ready ? 1 : 0, i.served ? 1 : 0, i.stage || '', i.collectedTs || 0]),
         (o.pendingItems || []).map(i => [i.uid, i.qty])
       ]),
@@ -2710,7 +2830,9 @@ function computeIncomingSignature(orders, alerts, hidden, ratings, data) {
       sp: data.houseSpecial || null,
       df: data.deliveryFee,
       ep: data.extraPrices || null,
-      pa: data.paymentAccounts || null
+      pa: data.paymentAccounts || null,
+      w: normalizeArray(data.waiters).join(','),
+      cc: data.checkinCode || ''
     });
   } catch (e) {
     return String(Date.now());
@@ -2719,11 +2841,38 @@ function computeIncomingSignature(orders, alerts, hidden, ratings, data) {
 
 function handleIncomingState(data) {
   if (!data) return;
-  const newOrders = normalizeArray(data.orders).map(o => ({
+  let newOrders = normalizeArray(data.orders).map(o => ({
     ...o,
     items: normalizeArray(o.items),
-    pendingItems: normalizeArray(o.pendingItems)
+    pendingItems: normalizeArray(o.pendingItems),
+    phones: normalizeArray(o.phones),
+    presenceCheckins: normalizeArray(o.presenceCheckins)
   }));
+
+  // Guard recent local mutations against stale Firebase snapshots
+  const nowTs = Date.now();
+  const guardedLocal = [];
+  _localOrderMutations.forEach((mut, id) => {
+    if (nowTs - mut.ts > 30000) { _localOrderMutations.delete(id); return; }
+    if (mut.kind === 'paid') {
+      const idx = newOrders.findIndex(x => x.id === id);
+      if (idx >= 0) {
+        if (newOrders[idx].status !== 'paid') newOrders[idx] = JSON.parse(JSON.stringify(mut.order));
+        else _localOrderMutations.delete(id);
+      } else {
+        newOrders.unshift(JSON.parse(JSON.stringify(mut.order)));
+      }
+    } else {
+      guardedLocal.push(mut.order);
+    }
+  });
+  if (guardedLocal.length && typeof mergeOrders === 'function') {
+    newOrders = mergeOrders(newOrders, guardedLocal);
+  }
+  newOrders = newOrders.map(o => (_recentlyPaidIds.has(o.id) && o.status !== 'paid')
+    ? { ...o, status: 'paid', paidTs: o.paidTs || nowTs }
+    : o);
+
   const newAlerts = normalizeArray(data.alerts);
   const newHidden = normalizeArray(data.hiddenItemIds);
   const newRatings = normalizeArray(data.ratings);
@@ -2780,6 +2929,13 @@ function handleIncomingState(data) {
   sharedState.paymentAccounts = (data.paymentAccounts && typeof data.paymentAccounts === 'object')
     ? { ...DEFAULT_PAYMENT_ACCOUNTS, ...data.paymentAccounts }
     : { ...DEFAULT_PAYMENT_ACCOUNTS };
+  if (data.waiters !== undefined) {
+    sharedState.waiters = [...new Set([...normalizeArray(sharedState.waiters), ...normalizeArray(data.waiters)].map(w => String(w || '').trim()).filter(Boolean))];
+  }
+  if (data.checkinCode && /^\d{4}$/.test(String(data.checkinCode)) && String(data.checkinCode) !== '0000') {
+    sharedState.checkinCode = String(data.checkinCode);
+    try { localStorage.setItem('darik_checkin_code', sharedState.checkinCode); } catch (e) {}
+  }
   applyExtraPrices();
 
   newHidden.forEach(hid => {
@@ -2808,7 +2964,10 @@ function handleIncomingState(data) {
     const mOrd = getActiveTableOrder(activeModalTableNum);
     const mSig = mOrd ? JSON.stringify({
       id: mOrd.id, status: mOrd.status, items: mOrd.items, pendingItems: mOrd.pendingItems,
-      tip: mOrd.tip, pendingTip: mOrd.pendingTip, drawAllowed: mOrd.drawAllowed, instantDraw: mOrd.instantDraw
+      tip: mOrd.tip, pendingTip: mOrd.pendingTip, drawAllowed: mOrd.drawAllowed, instantDraw: mOrd.instantDraw,
+      presenceVerifiedCount: mOrd.presenceVerifiedCount || 0,
+      presenceCheckins: (mOrd.presenceCheckins || []).length,
+      phones: (mOrd.phones || []).length
     }) : ('free_' + activeModalTableNum);
     if (mSig !== _lastModalOrderSig) {
       _lastModalOrderSig = mSig;
@@ -2820,7 +2979,7 @@ function handleIncomingState(data) {
 
 // ==================== SYNC ENGINE: ደንበኛ ምንም የንግድ ዳታ አያወርድም ====================
 let syncMode = null, syncOffs = [], pubCache = {}, mirrorSigCache = {};
-const outbox = { alerts: new Set(), orders: new Set(), pend: {}, pendTip: {}, rating: {} };
+const outbox = { alerts: new Set(), orders: new Set(), pend: {}, pendTip: {}, rating: {}, orderMeta: {}, checkins: new Set() };
 const inFlightOps = new Set();
 const mirrorSeen = new Set();
 let _flushPromise = null;
@@ -2842,58 +3001,172 @@ function startStaffSync() {
   const inc = db.ref('incoming');
   const icb = snap => claimIncoming(inc, snap.key);
   inc.on('child_added', icb, e => console.warn('incoming listen', e)); syncOffs.push(() => inc.off('child_added', icb));
-  const sweep = setInterval(() => {
+  const runSweep = () => {
     if (!db || !isAnyStaff()) return;
     inc.once('value').then(snap => {
       if (!snap.exists()) return;
       snap.forEach(c => { claimIncoming(inc, c.key); });
     }).catch(() => {});
-  }, 10000);
+  };
+  setTimeout(runSweep, 120);
+  const sweep = setInterval(runSweep, 8000);
   syncOffs.push(() => clearInterval(sweep));
 }
 async function claimIncoming(ref, key) {
   let claimed = null;
   try {
     const res = await ref.child(key).transaction(cur => { claimed = cur; return cur ? null : undefined; });
-    if (res.committed && claimed) processIncoming(claimed);
+    if (res.committed && claimed) await processIncoming(claimed);
   } catch (e) { console.error('claim failed', e); }
 }
 function processIncoming(m) {
   const d = m.data || {}, S = sharedState;
+  if (!Array.isArray(S.orders)) S.orders = normalizeArray(S.orders);
   if (!Array.isArray(S.alerts)) S.alerts = normalizeArray(S.alerts);
   if (!Array.isArray(S.ratings)) S.ratings = normalizeArray(S.ratings);
   if (m.type === 'alert') { if (!S.alerts.some(a => a.id === d.id)) S.alerts.unshift(d); }
   else if (m.type === 'rating') { const i = S.ratings.findIndex(r => r.id === d.id); if (i >= 0) S.ratings[i] = d; else S.ratings.unshift(d); }
   else if (m.type === 'order') {
     d.items = normalizeArray(d.items); d.pendingItems = normalizeArray(d.pendingItems);
-    if (S.orders.some(o => orderKey(o) === orderKey(d))) return;
+    d.phones = getUniqueValidPhones([d.phone, ...normalizeArray(d.phones)]);
+    d.presenceCheckins = normalizeArray(d.presenceCheckins);
+    if (S.orders.some(o => orderKey(o) === orderKey(d) || o.id === d.id)) {
+      const existingById = S.orders.find(o => o.id === d.id);
+      if (existingById) markLocalOrderMutation(existingById, existingById.status === 'paid');
+      return saveSharedState();
+    }
     const ex = d.table === '🛵 Delivery' ? null : getActiveTableOrder(d.table);
-    if (ex) { ex.pendingItems = [...normalizeArray(ex.pendingItems), ...d.items]; ex.pendingTip = (Number(ex.pendingTip) || 0) + Number(d.tip || 0); }
-    else S.orders.unshift(d);
+    if (ex) {
+      ex.pendingItems = [...normalizeArray(ex.pendingItems), ...d.items];
+      ex.pendingTip = (Number(ex.pendingTip) || 0) + Number(d.tip || 0);
+      ex.guestCount = Math.max(Number(ex.guestCount) || 1, Number(d.guestCount) || 1);
+      if (d.phones.length) {
+        ex.phones = getUniqueValidPhones([...(ex.phones || []), ...d.phones]);
+        if (!ex.phone) ex.phone = ex.phones[0] || '';
+      }
+      markLocalOrderMutation(ex, false);
+    } else {
+      S.orders.unshift(d);
+      markLocalOrderMutation(d, false);
+    }
   } else if (m.type === 'addon') {
     const o = S.orders.find(x => x.id === d.orderId && x.status !== 'paid') || getActiveTableOrder(d.table);
     if (o) {
-      o.pendingItems = [...normalizeArray(o.pendingItems), ...normalizeArray(d.pendingItems)];
+      const prevPend = normalizeArray(o.pendingItems);
+      const prevUids = new Set(prevPend.map(x => x.uid));
+      const newPend = normalizeArray(d.pendingItems).filter(x => !prevUids.has(x.uid));
+      o.pendingItems = [...prevPend, ...newPend];
       o.pendingTip = (Number(o.pendingTip) || 0) + Number(d.pendingTip || 0);
+      if (d.guestCount) o.guestCount = Math.max(Number(o.guestCount) || 1, Number(d.guestCount) || 1);
       if (d.note && d.note !== (o.note || '')) o.note = (o.note && d.note.startsWith(o.note)) ? d.note : (o.note ? o.note + ' | ' + d.note : d.note);
+      markLocalOrderMutation(o, false);
+    }
+  } else if (m.type === 'group_phones') {
+    const o = S.orders.find(x => x.id === d.orderId && x.status !== 'paid') || getActiveTableOrder(d.table);
+    if (o) {
+      const mergedPhones = getUniqueValidPhones([o.phone, ...normalizeArray(o.phones), d.phone, ...normalizeArray(d.phones)]);
+      o.phones = mergedPhones;
+      if (mergedPhones.length && !o.phone) o.phone = mergedPhones[0];
+      if (d.guestCount) o.guestCount = Math.max(Number(o.guestCount) || 1, Number(d.guestCount) || 1);
+      if (d.drawTriggered) { o.drawTriggered = true; o.drawAllowed = true; }
+      if (d.drawInviteDismissed) o.drawInviteDismissed = true;
+      if (d.instantDraw && !o.instantDraw) o.instantDraw = d.instantDraw;
+      markLocalOrderMutation(o, false);
+    }
+  } else if (m.type === 'checkin') {
+    const o = S.orders.find(x => x.id === d.orderId && x.status !== 'paid') || getActiveTableOrder(d.table);
+    if (o) {
+      const phone = typeof normPhone === 'function' ? normPhone(d.phone) : String(d.phone || '').trim();
+      const devId = String(d.deviceId || '').trim();
+      const enteredCode = String(d.cafeCode || '').trim();
+      const expectedCode = getCafeCheckinCode();
+      o.presenceCheckins = normalizeArray(o.presenceCheckins);
+      const existingDev = o.presenceCheckins.find(c => c && c.deviceId === devId && c.codeOk);
+      if (!enteredCode || enteredCode !== expectedCode) {
+        o.lastCheckinFeedback = { deviceId: devId, ok: false, msg: '❌ የካፌው Check-In ኮድ ትክክል አይደለም! ከካሸር ወይም አስተናጋጅ ይጠይቁ።', ts: Date.now() };
+      } else if (!phone) {
+        o.lastCheckinFeedback = { deviceId: devId, ok: false, msg: '⚠️ ትክክለኛ ስልክ ቁጥር (09.../07...) ያስገቡ!', ts: Date.now() };
+      } else if (existingDev && existingDev.phone !== phone) {
+        o.lastCheckinFeedback = { deviceId: devId, ok: false, msg: '❌ አንድ ስልክ ለ1 ሰው ብቻ ነው Check-In ማድረግ የሚችለው — እያንዳንዱ ሰው በየራሱ ስልክ ያረጋግጥ!', ts: Date.now() };
+      } else {
+        o.phones = getUniqueValidPhones([...normalizeArray(o.phones), phone]);
+        if (!o.phone) o.phone = o.phones[0] || phone;
+        o.presenceCheckins = o.presenceCheckins.filter(c => c && c.deviceId !== devId && c.phone !== phone);
+        o.presenceCheckins.push({ phone, deviceId: devId, ts: d.ts || Date.now(), codeOk: true });
+        o.lastCheckinFeedback = { deviceId: devId, ok: true, msg: `✅ ${phone} በአካል መገኘቱ ተረጋግጧል!`, ts: Date.now() };
+      }
+      markLocalOrderMutation(o, false);
     }
   }
-  saveSharedState();
+  return saveSharedState();
 }
 
 // ---- ሰራተኛ → ደንበኛ: ለእያንዳንዱ ጠረጴዛ/ዲሊቨሪ ትንሽ "መስታወት" ብቻ ----
 function publishMirrors() {
   if (!db || !isAnyStaff()) return;
   const upd = {}, live = new Set();
-  const slim = i => ({ uid: i.uid, id: i.id, am: i.am, price: i.price, qty: i.qty, ready: !!i.ready, cat: i.cat });
-  (sharedState.orders || []).filter(o => o.status !== 'paid').forEach(o => {
+  const slim = i => ({ uid: i.uid, id: i.id, am: i.am, price: i.price, qty: i.qty, ready: !!i.ready, served: !!i.served, stage: i.stage || '', cat: i.cat });
+  const activeOrders = (sharedState.orders || []).filter(o => o && o.status !== 'paid');
+  const activeTableSet = new Set();
+
+  activeOrders.forEach(o => {
     const isDel = o.table === '🛵 Delivery';
-    const path = isDel ? 'delivery_view/' + o.id : (Number(o.table) ? 'table_view/' + Number(o.table) : null);
+    const tblNum = Number(o.table);
+    const path = isDel ? 'delivery_view/' + o.id : (tblNum ? 'table_view/' + tblNum : null);
     if (!path || (isDel && o.deliveryStatus === 'delivered')) return;
+    if (tblNum) activeTableSet.add(tblNum);
     live.add(path);
-    const v = JSON.stringify({ id: o.id, table: o.table, status: o.status, items: (o.items || []).map(slim), pendingItems: (o.pendingItems || []).map(slim), tip: o.tip || 0, pendingTip: o.pendingTip || 0, note: o.note || '', createdTs: o.createdTs, guestCount: o.guestCount || 1, deliveryStatus: o.deliveryStatus || null, paymentStatus: o.paymentStatus || null, driver: o.driver || '', driverPhone: o.driverPhone || '' });
+    const checkinsSlim = normalizeArray(o.presenceCheckins).map(c => ({ phone: c.phone, deviceId: c.deviceId, ts: c.ts, codeOk: !!c.codeOk }));
+    const v = JSON.stringify({
+      id: o.id,
+      table: o.table,
+      status: o.status,
+      items: (o.items || []).map(slim),
+      pendingItems: (o.pendingItems || []).map(slim),
+      tip: o.tip || 0,
+      pendingTip: o.pendingTip || 0,
+      note: o.note || '',
+      createdTs: o.createdTs,
+      guestCount: o.guestCount || 1,
+      phone: o.phone || '',
+      phones: normalizeArray(o.phones),
+      presenceCheckins: checkinsSlim,
+      presenceVerifiedCount: Number(o.presenceVerifiedCount) || 0,
+      presenceVerifiedBy: o.presenceVerifiedBy || '',
+      drawTriggered: !!o.drawTriggered,
+      drawInviteDismissed: !!o.drawInviteDismissed,
+      instantDraw: o.instantDraw || null,
+      lastCheckinFeedback: o.lastCheckinFeedback || null,
+      waiterName: o.waiterName || o.createdBy || '',
+      deliveryStatus: o.deliveryStatus || null,
+      paymentStatus: o.paymentStatus || null,
+      driver: o.driver || '',
+      driverPhone: o.driverPhone || ''
+    });
     if (pubCache[path] !== v) { pubCache[path] = v; upd[path] = JSON.parse(v); }
   });
+
+  // For numeric tables with NO active order, keep an explicit cleared marker for 10 min after last payment
+  const recentPaidByTable = new Map();
+  const cutoff = Date.now() - 600000;
+  (sharedState.orders || []).forEach(o => {
+    if (!o || o.status !== 'paid') return;
+    const tblNum = Number(o.table);
+    if (!tblNum || activeTableSet.has(tblNum)) return;
+    const pts = Number(o.paidTs || o.createdTs || 0);
+    if (pts < cutoff) return;
+    const prev = recentPaidByTable.get(tblNum);
+    if (!prev || pts >= prev.clearedAt) {
+      recentPaidByTable.set(tblNum, { status: 'paid', clearedAt: pts, clearedOrderId: o.id });
+    }
+  });
+  recentPaidByTable.forEach((marker, tblNum) => {
+    const path = 'table_view/' + tblNum;
+    live.add(path);
+    const v = JSON.stringify(marker);
+    if (pubCache[path] !== v) { pubCache[path] = v; upd[path] = marker; }
+  });
+
   Object.keys(pubCache).forEach(k => { if (/^(table_view|delivery_view)\//.test(k) && !live.has(k)) { upd[k] = null; delete pubCache[k]; } });
   (sharedState.alerts || []).forEach(a => { if (a.isCall && a.seen && !pubCache['cs_' + a.id]) { pubCache['cs_' + a.id] = 1; upd['call_status/' + a.id] = true; } });
   if (isStaffUser(authUser)) {
@@ -2905,7 +3178,10 @@ function publishMirrors() {
 
 // ---- ደንበኛ: ሜኑ ቅንብር + የራሱ ጠረጴዛ/ዲሊቨሪ ብቻ ----
 function startCustomerSync() {
-  sharedState.orders = []; sharedState.alerts = []; sharedState.ratings = [];
+  const preserved = loadCustomerLocalOrders();
+  sharedState.orders = preserved;
+  sharedState.alerts = [];
+  sharedState.ratings = [];
   try { localStorage.removeItem('darik_cafe_shared_v1'); } catch (e) {}
   const ref = db.ref('public_config');
   const cb = snap => {
@@ -2931,14 +3207,57 @@ function startCustomerSync() {
 function applyMirror(m, matchFn, cacheKey) {
   const sig = JSON.stringify(m || null);
   const local = sharedState.orders.find(matchFn), keep = sharedState.orders.filter(o => !matchFn(o));
+  if (m && (m.clearedAt || m.status === 'paid')) {
+    if (m.clearedOrderId) _clearedCustomerOrders.add(m.clearedOrderId);
+    if (local && local.id) _clearedCustomerOrders.add(local.id);
+    sharedState.orders = keep;
+    isAddonMode = false;
+    persistCustomerLocalOrders();
+    if (local) {
+      if (typeof closeGroupVerifyModal === 'function') closeGroupVerifyModal();
+      const inv = document.getElementById('modal-draw-invite');
+      if (inv) inv.classList.add('hidden');
+      showToast('✅ ሂሳብዎ ተከፍሏል — ጠረጴዛው ነጻ ሆኗል!');
+    }
+    if (cacheKey) mirrorSigCache[cacheKey] = sig;
+    renderAllViews();
+    return;
+  }
   if (cacheKey && mirrorSigCache[cacheKey] === sig && ((m && local) || (!m && !local))) return;
   if (cacheKey) mirrorSigCache[cacheKey] = sig;
   if (m) {
-    m.items = normalizeArray(m.items); m.pendingItems = normalizeArray(m.pendingItems);
-    mirrorSeen.add(m.id); outbox.pend[m.id] = m.pendingItems.length; outbox.pendTip[m.id] = Number(m.pendingTip) || 0;
+    m.items = normalizeArray(m.items);
+    m.pendingItems = normalizeArray(m.pendingItems);
+    m.phones = normalizeArray(m.phones);
+    m.presenceCheckins = normalizeArray(m.presenceCheckins);
+    mirrorSeen.add(m.id);
+    outbox.pend[m.id] = m.pendingItems.length;
+    outbox.pendTip[m.id] = Number(m.pendingTip) || 0;
+    // Preserve any newer un-synced local phone/draw updates until remote catches up
+    if (local && local.id === m.id) {
+      if (Number(local.guestCount) > (Number(m.guestCount) || 1)) m.guestCount = Number(local.guestCount);
+      const mergedPhones = getUniqueValidPhones([...normalizeArray(m.phones), ...normalizeArray(local.phones)]);
+      if (mergedPhones.length > normalizeArray(m.phones).length) m.phones = mergedPhones;
+      if (local.drawTriggered && !m.drawTriggered) m.drawTriggered = true;
+      if (local.drawInviteDismissed && !m.drawInviteDismissed) m.drawInviteDismissed = true;
+      if (local.instantDraw && !m.instantDraw) m.instantDraw = local.instantDraw;
+    }
     sharedState.orders = [...keep, m];
-  } else if (local && !mirrorSeen.has(local.id) && Date.now() - (local.createdTs || 0) < 180000) { /* ገና ወደ ካሸር አልደረሰም፤ የራሱን ቅጂ ያቆያል */ }
-  else sharedState.orders = keep;
+    persistCustomerLocalOrders();
+    if (window._pendingCheckinOrderId && (window._pendingCheckinOrderId === m.id || Number(m.table) === Number(customerTable))) {
+      const targetId = m.id;
+      window._pendingCheckinOrderId = null;
+      setTimeout(() => { if (typeof openGroupVerifyModal === 'function') openGroupVerifyModal(targetId); }, 120);
+    }
+    if (!document.getElementById('modal-group-verify')?.classList.contains('hidden') && window._gvOrderId === m.id && typeof renderGroupVerifyModal === 'function') {
+      renderGroupVerifyModal(m.id);
+    }
+  } else if (local && !mirrorSeen.has(local.id) && !_clearedCustomerOrders.has(local.id) && Date.now() - (local.createdTs || 0) < 180000) {
+    /* ገና ወደ ካሸር አልደረሰም፤ የራሱን ቅጂ ያቆያል */
+  } else {
+    sharedState.orders = keep;
+    persistCustomerLocalOrders();
+  }
   renderAllViews();
 }
 function watchMyTable() {
@@ -3022,8 +3341,27 @@ async function _doCustomerFlush() {
           ops.push({
             opKey,
             type: 'addon',
-            data: { orderId: o.id, table: o.table, pendingItems: n.slice(had), pendingTip: Math.max(0, nextTip - prevTip), note: o.note || '' },
+            data: { orderId: o.id, table: o.table, guestCount: o.guestCount || 1, pendingItems: n.slice(had), pendingTip: Math.max(0, nextTip - prevTip), note: o.note || '' },
             commit: () => { outbox.pend[o.id] = n.length; outbox.pendTip[o.id] = nextTip; }
+          });
+        }
+      }
+      const metaObj = {
+        phones: getUniqueValidPhones([o.phone, ...normalizeArray(o.phones)]),
+        guestCount: Number(o.guestCount) || 1,
+        drawTriggered: !!o.drawTriggered,
+        drawInviteDismissed: !!o.drawInviteDismissed,
+        instantDraw: o.instantDraw || null
+      };
+      const metaSig = JSON.stringify(metaObj);
+      if (outbox.orderMeta[o.id] !== metaSig) {
+        const opKey = 'gmeta_' + o.id + '_' + metaSig.length;
+        if (!inFlightOps.has(opKey)) {
+          ops.push({
+            opKey,
+            type: 'group_phones',
+            data: { orderId: o.id, table: o.table, phone: metaObj.phones[0] || '', ...metaObj },
+            commit: () => { outbox.orderMeta[o.id] = metaSig; }
           });
         }
       }
@@ -3034,6 +3372,24 @@ async function _doCustomerFlush() {
       }
     }
   });
+
+  if (Array.isArray(window._pendingCheckins)) {
+    window._pendingCheckins.forEach(ck => {
+      if (!ck || !ck.cid) return;
+      const opKey = 'chk_' + ck.cid;
+      if (!outbox.checkins.has(ck.cid) && !inFlightOps.has(opKey)) {
+        ops.push({
+          opKey,
+          type: 'checkin',
+          data: ck,
+          commit: () => {
+            outbox.checkins.add(ck.cid);
+            window._pendingCheckins = (window._pendingCheckins || []).filter(x => x.cid !== ck.cid);
+          }
+        });
+      }
+    });
+  }
 
   let sent = 0, failed = 0, permDenied = false;
   for (const op of ops) {
@@ -3077,6 +3433,10 @@ function initSyncListeners() {
       sharedState.pins = (local.pins && typeof local.pins === 'object') ? local.pins : {};
       if (local.deliveryFee !== undefined && local.deliveryFee !== null) sharedState.deliveryFee = Number(local.deliveryFee);
       sharedState.extraPrices = (local.extraPrices && typeof local.extraPrices === 'object') ? local.extraPrices : {};
+      if (Array.isArray(local.waiters)) sharedState.waiters = normalizeArray(local.waiters);
+      if (local.checkinCode && /^\d{4}$/.test(String(local.checkinCode)) && String(local.checkinCode) !== '0000') {
+        sharedState.checkinCode = String(local.checkinCode);
+      }
       applyExtraPrices();
       if (local.houseSpecial) sharedState.houseSpecial = { ...DEFAULT_HOUSE_SPECIAL, ...local.houseSpecial };
     }
@@ -3338,6 +3698,8 @@ function initRouting() {
   const params = new URLSearchParams(window.location.search);
   const role = params.get('role');
   const tableParam = parseInt(params.get('table'), 10);
+  const checkinParam = (params.get('checkin') || '').trim();
+  if (checkinParam) window._pendingCheckinOrderId = checkinParam;
 
   const tableInput = document.getElementById('customer-table-input');
   if (!isNaN(tableParam) && tableParam >= 1 && tableParam <= 50) {
@@ -3798,6 +4160,30 @@ function renderCartModal() {
     sheetPhone.value = mainPhone.value;
   }
 
+  const phoneTitleEl = document.getElementById('sheet-phone-title');
+  const groupPhonesBox = document.getElementById('sheet-group-phones');
+  if (phoneTitleEl) {
+    phoneTitleEl.textContent = splitCount >= 2
+      ? `📱 ለቡድን ዕጣ: የሁሉም ${splitCount} ሰዎች ስልክ (ግዴታ)`
+      : '⭐ የነጥብ ስልክ (Optional)';
+  }
+  if (groupPhonesBox) {
+    if (splitCount >= 2) {
+      let savedExtras = {};
+      try { savedExtras = JSON.parse(localStorage.getItem('darik_group_phones') || '{}') || {}; } catch (e) {}
+      let rows = '';
+      for (let idx = 2; idx <= splitCount; idx++) {
+        const drawerEl = document.getElementById('cust-phone-' + idx);
+        const curVal = (drawerEl && drawerEl.value) || savedExtras[idx] || '';
+        rows += `<input id="sheet-phone-${idx}" data-pidx="${idx}" type="tel" inputmode="numeric" placeholder="የሰው ${idx} ስልክ (09XXXXXXXX — ለዕጣ ግዴታ)" value="${escHtml(curVal)}" oninput="syncGroupPhoneInput(${idx}, this.value)" class="w-full rounded-xl px-3 py-2 text-sm font-bold tabular-nums" />`;
+      }
+      const validCnt = typeof getCustPhones === 'function' ? getCustPhones().length : 0;
+      groupPhonesBox.innerHTML = rows + `<p id="sheet-group-phones-count" class="text-[11px] font-bold ${validCnt >= splitCount ? 'text-emerald-700' : 'text-amber-800'}">📱 የተመዘገቡ ትክክለኛ የተለያዩ ስልኮች: ${validCnt}/${splitCount}${validCnt < splitCount ? ' (ዕጣ ለመጫወት የሁሉም ስልክ ያስፈልጋል)' : ' ✅'}</p>`;
+    } else {
+      groupPhonesBox.innerHTML = '';
+    }
+  }
+
   const list = document.getElementById('cart-items-list');
   const subtotal = getCartSubtotal();
   const entries = Object.entries(cart);
@@ -3882,9 +4268,55 @@ function renderCartModal() {
   }
 }
 
+function getActiveTableOrders(tableNum) {
+  if (tableNum === 'Takeaway' || tableNum === 0 || tableNum === '0' || !tableNum) return [];
+  const t = Number(tableNum);
+  if (!t) return [];
+  return (sharedState.orders || []).filter(o => o && o.table !== '🛵 Delivery' && Number(o.table) === t && o.status !== 'paid');
+}
+
 function getActiveTableOrder(tableNum) {
   if (tableNum === 'Takeaway' || tableNum === 0 || tableNum === '0' || !tableNum) return null;
-  return sharedState.orders.find(o => Number(o.table) === Number(tableNum) && o.status !== 'paid');
+  return (sharedState.orders || []).find(o => o && o.table !== '🛵 Delivery' && Number(o.table) === Number(tableNum) && o.status !== 'paid') || null;
+}
+
+function consolidateTableOrders(tableNum) {
+  const list = getActiveTableOrders(tableNum);
+  if (list.length <= 1) return list[0] || null;
+  list.sort((a, b) => (Number(a.createdTs) || 0) - (Number(b.createdTs) || 0));
+  const primary = list[0];
+  primary.items = normalizeArray(primary.items);
+  primary.pendingItems = normalizeArray(primary.pendingItems);
+  primary.phones = getUniqueValidPhones([primary.phone, ...normalizeArray(primary.phones)]);
+  primary.presenceCheckins = normalizeArray(primary.presenceCheckins);
+  const haveUid = new Set(primary.items.map(i => i.uid));
+  const havePendUid = new Set(primary.pendingItems.map(i => i.uid));
+  const mergedIds = new Set();
+
+  for (let idx = 1; idx < list.length; idx++) {
+    const extra = list[idx];
+    mergedIds.add(extra.id);
+    normalizeArray(extra.items).forEach(it => {
+      if (it && it.uid && !haveUid.has(it.uid)) { haveUid.add(it.uid); primary.items.push(it); }
+    });
+    normalizeArray(extra.pendingItems).forEach(it => {
+      if (it && it.uid && !havePendUid.has(it.uid) && !haveUid.has(it.uid)) { havePendUid.add(it.uid); primary.pendingItems.push(it); }
+    });
+    primary.tip = (Number(primary.tip) || 0) + (Number(extra.tip) || 0);
+    primary.pendingTip = (Number(primary.pendingTip) || 0) + (Number(extra.pendingTip) || 0);
+    primary.guestCount = Math.max(Number(primary.guestCount) || 1, Number(extra.guestCount) || 1);
+    primary.phones = getUniqueValidPhones([...primary.phones, extra.phone, ...normalizeArray(extra.phones)]);
+    if (!primary.phone && primary.phones.length) primary.phone = primary.phones[0];
+    primary.presenceVerifiedCount = Math.max(Number(primary.presenceVerifiedCount) || 0, Number(extra.presenceVerifiedCount) || 0);
+    if (!primary.presenceVerifiedBy && extra.presenceVerifiedBy) primary.presenceVerifiedBy = extra.presenceVerifiedBy;
+    if (extra.waiterName && !primary.waiterName) primary.waiterName = extra.waiterName;
+    if (extra.createdBy && !primary.createdBy) primary.createdBy = extra.createdBy;
+    if (extra.note && extra.note !== primary.note) primary.note = primary.note ? `${primary.note} | ${extra.note}` : extra.note;
+  }
+  primary.total = calculateOrderTotals(primary).confirmedTotal;
+  sharedState.orders = (sharedState.orders || []).filter(o => !mergedIds.has(o.id));
+  markLocalOrderMutation(primary, false);
+  return primary;
 }
 
 function calculateOrderTotals(order) {
@@ -3937,8 +4369,8 @@ async function submitCustomerOrder() {
     existingOrder.guestCount = Math.max(Number(existingOrder.guestCount) || 1, Number(splitCount) || 1);
     const curPhones = typeof getCustPhones === 'function' ? getCustPhones() : [];
     if (curPhones.length) {
-      existingOrder.phones = [...new Set([...(existingOrder.phones || []), ...curPhones])];
-      if (!existingOrder.phone) existingOrder.phone = curPhones[0];
+      existingOrder.phones = getUniqueValidPhones([...(existingOrder.phones || []), ...curPhones]);
+      if (!existingOrder.phone) existingOrder.phone = existingOrder.phones[0] || '';
     }
     if (note) existingOrder.note = existingOrder.note ? `${existingOrder.note} | ${note}` : note;
 
@@ -3954,6 +4386,7 @@ async function submitCustomerOrder() {
     const isTakeaway = customerTable === 'Takeaway';
     const locTitle = isTakeaway ? '🛍️ Takeaway' : `ጠረጴዛ #${customerTable}`;
     const guestTag = splitCount > 1 ? ` (${splitCount} ሰው)` : '';
+    const custPhones = typeof getCustPhones === 'function' ? getCustPhones() : [];
 
     const orderObj = {
       id: `ORD-${Math.floor(1000 + Math.random() * 9000)}`,
@@ -3967,8 +4400,10 @@ async function submitCustomerOrder() {
       pendingTip: 0,
       total: subtotal + Number(selectedTip),
       note: note,
-      phone: getCustPhone(),
-      phones: getCustPhones(),
+      phone: custPhones[0] || getCustPhone(),
+      phones: custPhones,
+      presenceCheckins: [],
+      presenceVerifiedCount: 0,
       seenKitchen: false,
       seenBarista: false,
       createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -3984,6 +4419,11 @@ async function submitCustomerOrder() {
       seen: false,
       ts: Date.now(), time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     });
+  }
+
+  if (targetOrder) {
+    markLocalOrderMutation(targetOrder, false);
+    try { localStorage.setItem('darik_last_group_order', targetOrder.id); } catch (e) {}
   }
 
   try {
@@ -4008,8 +4448,8 @@ async function submitCustomerOrder() {
   } else {
     showToast(`ትዕዛዝዎ (${confirmedLoc}) ለኪችን፣ ባሬስታ እና ካሸር ተልኳል!`);
   }
-  if (targetOrder && typeof triggerGroupDrawOnOrder === 'function') {
-    triggerGroupDrawOnOrder(targetOrder);
+  if (targetOrder && typeof promptGroupDrawOptIn === 'function') {
+    setTimeout(() => promptGroupDrawOptIn(targetOrder), 280);
   }
 }
 
@@ -4116,6 +4556,7 @@ function renderCustomerView() {
 
     document.getElementById('split-count-display').textContent = `${splitCount} ሰው`;
     document.getElementById('locked-split-amount').textContent = `${Math.ceil(totals.combinedTotal / splitCount)} ETB`;
+    if (typeof renderLockedGroupDrawCard === 'function') renderLockedGroupDrawCard(activeOrder);
 
     if (isAddonMode) {
       menuWrapper.classList.remove('hidden');
@@ -4129,6 +4570,8 @@ function renderCustomerView() {
     lockedPanel.classList.add('hidden');
     menuWrapper.classList.remove('hidden');
     addonBanner.classList.add('hidden');
+    const drawCard = document.getElementById('locked-group-draw-card');
+    if (drawCard) drawCard.innerHTML = '';
   }
 
   updateLivePrepEta();
@@ -4597,6 +5040,98 @@ function updateWalkinQty(id, delta) {
   renderCashierInlinePOS();
 }
 
+function getWaiterRoster() {
+  const set = new Set();
+  const add = v => {
+    const s = String(v || '').trim();
+    if (s && s !== '—') set.add(s);
+  };
+  normalizeArray(sharedState && sharedState.waiters).forEach(add);
+  Object.values((typeof staffCache !== 'undefined' ? staffCache : {}) || {}).forEach(s => s && add(s.name));
+  Object.values((typeof shiftsToday !== 'undefined' ? shiftsToday : {}) || {}).forEach(s => s && add(s.name));
+  try { JSON.parse(localStorage.getItem('darik_recent_waiters') || '[]').forEach(add); } catch (e) {}
+  return [...set];
+}
+
+function addSharedWaiter(name) {
+  const clean = String(name || '').trim();
+  if (!clean) return false;
+  const list = normalizeArray(sharedState.waiters);
+  if (!list.includes(clean)) {
+    list.push(clean);
+    sharedState.waiters = list;
+  }
+  try {
+    const prev = JSON.parse(localStorage.getItem('darik_recent_waiters') || '[]');
+    const next = [clean, ...prev.filter(x => x !== clean)].slice(0, 12);
+    localStorage.setItem('darik_recent_waiters', JSON.stringify(next));
+  } catch (e) {}
+  saveSharedState();
+  if (typeof renderWaiterRosterCard === 'function') renderWaiterRosterCard();
+  if (typeof renderWalkinWaiterSelect === 'function') renderWalkinWaiterSelect();
+  if (typeof renderWaiterBar === 'function') renderWaiterBar();
+  return true;
+}
+
+function removeSharedWaiter(name) {
+  const clean = String(name || '').trim();
+  sharedState.waiters = normalizeArray(sharedState.waiters).filter(x => x !== clean);
+  try {
+    const prev = JSON.parse(localStorage.getItem('darik_recent_waiters') || '[]');
+    localStorage.setItem('darik_recent_waiters', JSON.stringify(prev.filter(x => x !== clean)));
+  } catch (e) {}
+  saveSharedState();
+  if (typeof renderWaiterRosterCard === 'function') renderWaiterRosterCard();
+  if (typeof renderWalkinWaiterSelect === 'function') renderWalkinWaiterSelect();
+  if (typeof renderWaiterBar === 'function') renderWaiterBar();
+  showToast(`🗑️ "${clean}" ከዝርዝር ተነስቷል`);
+}
+
+function renderWaiterRosterCard() {
+  const el = document.getElementById('waiter-roster-card');
+  if (!el) return;
+  const ae = document.activeElement;
+  if (ae && el.contains(ae) && ae.matches('input')) return;
+  const roster = getWaiterRoster();
+  setHtml(el, `
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+      <div>
+        <h3 class="text-base font-extrabold text-emerald-950">🧑‍🍳 የአስተናጋጆች ዝርዝር (Waiter Names)</h3>
+        <p class="text-[11px] text-emerald-700">እዚህ የሚጨመሩ ስሞች በአስተናጋጅ POS፣ በ Walk-in POS እና በክፍያ መዝጊያ ላይ ወዲያው ለመምረጥ ይቀርባሉ</p>
+      </div>
+    </div>
+    <div class="flex flex-wrap gap-1.5 mb-3">
+      ${roster.length
+        ? roster.map(w => `<span class="inline-flex items-center gap-1.5 bg-[#f7efe3] text-emerald-950 text-xs font-extrabold px-3 py-1.5 rounded-xl"><span>🧑‍🍳 ${escHtml(w)}</span><button type="button" onclick="removeSharedWaiter(${JSON.stringify(w)})" class="text-red-600 hover:text-red-800 font-black px-1">×</button></span>`).join('')
+        : '<p class="text-xs text-gray-500">ገና የተመዘገበ አስተናጋጅ የለም — ከታች ይጨምሩ</p>'}
+    </div>
+    <div class="flex gap-2">
+      <input id="roster-new-waiter" type="text" placeholder="የአስተናጋጅ ስም (ለምሳሌ፡ አበበ)" class="flex-1 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold" onkeydown="if(event.key==='Enter'){const v=this.value.trim();if(v&&addSharedWaiter(v)){this.value='';showToast('✅ '+v+' ተጨምሯል');}}" />
+      <button type="button" onclick="const i=document.getElementById('roster-new-waiter'),v=i?i.value.trim():'';if(!v){showToast('⚠️ እባክዎ ስም ይጻፉ');return;}addSharedWaiter(v);i.value='';showToast('✅ '+v+' ተጨምሯል');" class="brand-gradient text-white text-xs font-extrabold px-4 py-2 rounded-xl whitespace-nowrap">+ ጨምር</button>
+    </div>
+  `);
+}
+
+function renderWalkinWaiterSelect() {
+  const sel = document.getElementById('walkin-waiter-select');
+  if (!sel) return;
+  const curVal = sel.value || (localStorage.getItem('darik_walkin_waiter') || '');
+  const roster = getWaiterRoster();
+  const opts = [...new Set([...roster, 'ካሸር'])];
+  sel.innerHTML = opts.map(w => `<option value="${escHtml(w)}">${escHtml(w)}</option>`).join('');
+  if (curVal && opts.includes(curVal)) sel.value = curVal;
+  else if (roster.length) sel.value = roster[0];
+  else sel.value = 'ካሸር';
+  sel.onchange = () => { try { localStorage.setItem('darik_walkin_waiter', sel.value); } catch (e) {} };
+}
+
+function renderCashierCafeCodeUi() {
+  const codeEl = document.getElementById('cashier-cafe-code-val');
+  if (codeEl && typeof isAnyStaff === 'function' && isAnyStaff()) {
+    codeEl.textContent = getCafeCheckinCode();
+  }
+}
+
 function submitWalkinOrder() {
   const entries = Object.entries(walkinCart);
   if (entries.length === 0) {
@@ -4606,13 +5141,15 @@ function submitWalkinOrder() {
 
   const rawTbl = document.getElementById('walkin-table-input').value.trim();
   const tblVal = rawTbl ? parseInt(rawTbl, 10) : 'Takeaway';
+  const selWaiter = document.getElementById('walkin-waiter-select');
+  const waiterName = (selWaiter && selWaiter.value ? selWaiter.value.trim() : '') || 'ካሸር';
   const effectiveItems = getEffectiveMenuItems(true);
 
   const newItems = entries.map(([id, qty]) => {
     const m = effectiveItems.find(x => x.id === id);
     return {
       uid: `${id}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-      id: m.id, am: m.am, en: m.en, cat: m.cat, price: m.price, qty: qty, ready: false
+      id: m.id, am: m.am, en: m.en, cat: m.cat, price: m.price, qty: qty, ready: false, by: waiterName
     };
   });
   const subtotal = newItems.reduce((s, i) => s + i.price * i.qty, 0);
@@ -4622,6 +5159,9 @@ function submitWalkinOrder() {
   if (existing) {
     existing.items.push(...newItems);
     existing.total = calculateOrderTotals(existing).confirmedTotal;
+    if (waiterName && waiterName !== 'ካሸር') existing.waiterName = waiterName;
+    else if (!existing.waiterName) existing.waiterName = waiterName;
+    if (!existing.createdBy) existing.createdBy = waiterName;
     if (newItems.some(i => i.cat === 'food')) existing.seenKitchen = false;
     if (newItems.some(i => i.cat === 'drink')) existing.seenBarista = false;
   } else {
@@ -4636,6 +5176,8 @@ function submitWalkinOrder() {
       pendingTip: 0,
       total: subtotal,
       note: '',
+      waiterName: waiterName,
+      createdBy: waiterName,
       seenKitchen: false,
       seenBarista: false,
       createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -4644,10 +5186,11 @@ function submitWalkinOrder() {
     sharedState.orders.unshift(targetOrd);
   }
 
+  markLocalOrderMutation(targetOrd, false);
   walkinCart = {};
   document.getElementById('walkin-table-input').value = '';
   saveSharedState();
-  showToast('ትዕዛዙ ወደ ኪችን እና ባሬስታ ተልኳል!');
+  showToast(`ትዕዛዙ ወደ ኪችን እና ባሬስታ ተልኳል! (🧑‍🍳 ${waiterName})`);
   if (typeof printConfirmedOrderPaper === 'function') {
     printConfirmedOrderPaper(targetOrd, 'pos', newItems);
   }
@@ -4729,6 +5272,8 @@ function renderCashierView() {
   }
 
   applyCashierSubTabDom(currentCashierSubTab);
+  renderCashierCafeCodeUi();
+  renderWalkinWaiterSelect();
 
   if (currentCashierSubTab === 'menu') {
     renderCashierStockManager();
@@ -4748,6 +5293,7 @@ function renderCashierView() {
   }
 
   if (currentCashierSubTab === 'reports') {
+    renderWaiterRosterCard();
     renderCashierRatingsLog();
     const logEl = document.getElementById('cashier-orders-log');
     if (orders24h.length === 0) {
@@ -4923,7 +5469,7 @@ function acknowledgeAllCashierAlerts() {
 function openCashierTableModal(tableNum) {
   activeModalTableNum = tableNum;
   const tableInfo = CAFE_TABLES.find(t => t.id === tableNum) || { seats: 4, zone: 'Hall' };
-  const order = getActiveTableOrder(tableNum);
+  const order = consolidateTableOrders(tableNum) || getActiveTableOrder(tableNum);
 
   document.getElementById('modal-table-title').textContent = `🪑 ጠረጴዛ #${tableNum} (${tableInfo.seats} ወንበሮች • ${tableInfo.zone})`;
   const body = document.getElementById('modal-table-body');
@@ -4940,6 +5486,12 @@ function openCashierTableModal(tableNum) {
   } else {
     const totals = calculateOrderTotals(order);
     const hasPending = order.pendingItems && order.pendingItems.length > 0;
+    const guests = Number(order.guestCount) || 1;
+    const verifiedCheckins = normalizeArray(order.presenceCheckins).filter(c => c && c.codeOk);
+    const staffConfirmed = (Number(order.presenceVerifiedCount) || 0) >= guests;
+    const isGroupEligible = guests >= 2 && totals.combinedTotal > 1000;
+    const phonesList = getUniqueValidPhones([order.phone, ...normalizeArray(order.phones)]);
+
     let pendingHtml = '';
     if (hasPending) {
       pendingHtml = `
@@ -4953,8 +5505,30 @@ function openCashierTableModal(tableNum) {
       `;
     }
 
+    const waiterTag = (order.waiterName || order.createdBy)
+      ? `<p class="text-xs font-extrabold text-emerald-900 bg-[#f5ede0] px-3 py-1.5 rounded-xl inline-block">🧑‍🍳 አስተናጋጅ: ${escHtml(order.waiterName || order.createdBy)}</p>`
+      : '';
+
+    const groupPresenceHtml = isGroupEligible ? `
+      <div class="bg-[#fdf4df] p-3.5 rounded-2xl space-y-2 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-extrabold text-amber-950">🎡 የቡድን ዕጣ ማረጋገጫ (${guests} ሰው)</span>
+          <span class="font-bold text-emerald-900">📱 ስልክ ${phonesList.length}/${guests} • 🧍 ${Math.max(Number(order.presenceVerifiedCount) || 0, verifiedCheckins.length)}/${guests}</span>
+        </div>
+        ${staffConfirmed
+          ? `<p class="font-extrabold text-emerald-800">✅ ${guests}ቱም ሰዎች በአካል መኖራቸው በ ${escHtml(order.presenceVerifiedBy || 'ሰራተኛ')} ተረጋግጧል!</p>`
+          : (verifiedCheckins.length >= guests
+            ? `<p class="font-extrabold text-emerald-800">✅ ${guests}ቱም ሰዎች በየስልካቸው Check-In አድርገዋል!</p>`
+            : `<button type="button" onclick="staffVerifyTablePresence('${order.id}')" class="w-full bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold py-2 px-3 rounded-xl text-xs shadow-sm">
+                ✅ ${guests}ቱም ሰዎች በጠረጴዛው ላይ በአካል አሉ (አረጋግጥ)
+              </button>`)}
+      </div>
+    ` : '';
+
     body.innerHTML = `
+      ${waiterTag}
       ${pendingHtml}
+      ${groupPresenceHtml}
       <div class="bg-[#f7efe3] p-4 rounded-2xl space-y-2">
         <p class="text-xs font-extrabold text-emerald-800">የተረጋገጡ ትዕዛዞች (${order.id}):</p>
         ${order.items.map(i => `
@@ -4997,6 +5571,7 @@ function approveTableAddon(orderId) {
   order.pendingItems = [];
   order.pendingTip = 0;
 
+  markLocalOrderMutation(order, false);
   saveSharedState();
   openCashierTableModal(order.table);
   showToast(`ተጨማሪ ትዕዛዙ ጸድቋል! አዲስ ሂሳብ: ${order.total} ETB`);
@@ -5006,21 +5581,47 @@ function approveTableAddon(orderId) {
 }
 
 function confirmTablePaid(orderId) {
-  const order = sharedState.orders.find(o => o.id === orderId);
+  let order = sharedState.orders.find(o => o.id === orderId);
   if (!order) return;
 
-  if (order.pendingItems && order.pendingItems.length > 0) {
-    order.items = [...order.items, ...order.pendingItems];
-    order.tip = (Number(order.tip) || 0) + (Number(order.pendingTip) || 0);
-    order.pendingItems = [];
-    order.pendingTip = 0;
+  const tblNum = Number(order.table);
+  if (tblNum && order.table !== '🛵 Delivery' && order.table !== 'Takeaway') {
+    consolidateTableOrders(tblNum);
+    order = sharedState.orders.find(o => o.id === orderId) || getActiveTableOrder(tblNum) || order;
   }
-  order.total = calculateOrderTotals(order).confirmedTotal;
-  order.status = 'paid';
-  order.paidAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  window._lastGuideOrderId = order.id;
 
+  const paidTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const paidTs = Date.now();
+  const settleOne = (ord) => {
+    if (!ord) return;
+    if (ord.pendingItems && ord.pendingItems.length > 0) {
+      ord.items = [...normalizeArray(ord.items), ...normalizeArray(ord.pendingItems)];
+      ord.tip = (Number(ord.tip) || 0) + (Number(ord.pendingTip) || 0);
+      ord.pendingItems = [];
+      ord.pendingTip = 0;
+    }
+    ord.total = calculateOrderTotals(ord).confirmedTotal;
+    ord.status = 'paid';
+    ord.paidAt = paidTime;
+    ord.paidTs = ord.paidTs || paidTs;
+    markLocalOrderMutation(ord, true);
+  };
+
+  settleOne(order);
+  if (tblNum && order.table !== '🛵 Delivery' && order.table !== 'Takeaway') {
+    (sharedState.orders || []).forEach(other => {
+      if (other && other.id !== order.id && Number(other.table) === tblNum && other.status !== 'paid') {
+        if (order.payments && !other.payments) other.payments = order.payments;
+        if (order.paidBy && !other.paidBy) other.paidBy = order.paidBy;
+        if (order.waiterName && !other.waiterName) other.waiterName = order.waiterName;
+        settleOne(other);
+      }
+    });
+  }
+
+  window._lastGuideOrderId = order.id;
   saveSharedState();
+  publishMirrors();
   toggleModal('modal-table-detail', false);
   showFiscalReceiptGuide(order.id);
   if (typeof printConfirmedOrderPaper === 'function') {
@@ -5761,10 +6362,10 @@ async function awardLoyalty(orderId) {
       }
       await ref.set(rec); if (isPrimary) msgs.unshift(`📱 ${p}: +${add} ነጥብ (ጠቅላላ ${rec.points})`);
     }
-    o.loyaltyDone = true; saveSharedState(); showToast(msgs.join(' | '));
+    o.loyaltyDone = true; markLocalOrderMutation(o, o.status === 'paid'); saveSharedState(); showToast(msgs.join(' | '));
   } catch (e) { console.warn(e); showToast('⚠️ የነጥብ ምዝገባ አልተሳካም'); }
 }
-function toggleDraw(id) { const o = sharedState.orders.find(x => x.id === id); if (!o) return; o.drawAllowed = !o.drawAllowed; saveSharedState(); openCashierTableModal(o.table); }
+function toggleDraw(id) { const o = sharedState.orders.find(x => x.id === id); if (!o) return; o.drawAllowed = !o.drawAllowed; markLocalOrderMutation(o, o.status === 'paid'); saveSharedState(); openCashierTableModal(o.table); }
 function revealDraw(p, ts, won, chances) {
   window._revealing = true; setTimeout(() => { window._revealing = false; }, 6000);
   const box = document.getElementById('cust-points'); box.innerHTML = '<span class="text-3xl" style="display:inline-block;animation:dkIn .3s ease infinite alternate">🎰🎟️🎁</span> በመሞከር ላይ...';
@@ -5772,7 +6373,12 @@ function revealDraw(p, ts, won, chances) {
     box.innerHTML = won > 0 ? `🎉 እንኳን ደስ አለዎት! ${won}× ${LOYALTY.PRIZE} አሸንፈዋል — ለካሸሩ ያሳዩ!` : '😊 በዚህ ጊዜ አልወጣም፤ ሌላ ጊዜ እንደገና ይሞክሩ!'; }, 1800);
 }
 function loyaltyBadgeHtml(o) {
-  const p = normPhone(o.phone); if (!p && !(o.instantDraw && o.instantDraw.won > 0 && !o.instantDraw.claimed)) return '';
+  const phones = getUniqueValidPhones([o.phone, ...normalizeArray(o.phones)]);
+  const p = phones[0] || '';
+  const guests = Math.max(Number(o.guestCount) || 1, 1);
+  const tt = calculateOrderTotals(o).combinedTotal;
+  const groupEligible = guests >= LOYALTY.GROUP_MIN && tt > LOYALTY.DRAW_MIN_TOTAL;
+  if (!p && !groupEligible && !(o.instantDraw && o.instantDraw.won > 0 && !o.instantDraw.claimed)) return '';
   const v = p ? (loyaltyCache[p] || {}) : {}, pts = v.points || 0, free = Math.floor(pts / LOYALTY.REWARD_POINTS);
   const est = Math.floor((calculateOrderTotals(o).confirmedTotal || 0) / LOYALTY.ETB_PER_POINT);
   let h = `<div class="bg-[#fdf4df] rounded-2xl p-3 text-xs space-y-1.5">`;
@@ -5784,8 +6390,16 @@ function loyaltyBadgeHtml(o) {
   if (o.instantDraw && o.instantDraw.won > 0 && !o.instantDraw.claimed) {
     h += `<p class="font-bold text-red-700">🎉 የቡድን ዕጣ ወጥቷል (${o.id}): ${o.instantDraw.won}× ${LOYALTY.PRIZE} <button onclick="claimOrderPrize('${o.id}')" class="ml-1 bg-red-600 text-white px-2.5 py-1 rounded-lg font-extrabold">ተሰጠ</button></p>`;
   }
-  { const ph = [...new Set([o.phone, ...normalizeArray(o.phones)].map(normPhone).filter(Boolean))], tt = calculateOrderTotals(o).combinedTotal;
-    if ((o.guestCount || 1) >= LOYALTY.GROUP_MIN && tt > LOYALTY.DRAW_MIN_TOTAL) h += `<p class="font-bold text-emerald-900">🎡 የቡድን ዕጣ (${o.guestCount} ሰው • ${ph.length} ስልክ): <span class="text-emerald-700">✅ ትዕዛዝ እንደተላከ ወዲያው ተከፍቷል</span></p>`; }
+  if (groupEligible) {
+    const chk = normalizeArray(o.presenceCheckins).filter(c => c && c.codeOk).length;
+    const ver = Math.max(Number(o.presenceVerifiedCount) || 0, chk);
+    const statusTxt = o.drawTriggered
+      ? '<span class="text-emerald-700">✅ ተጫውተዋል</span>'
+      : (o.drawInviteDismissed
+        ? '<span class="text-gray-600">⏸️ ደንበኛው አልመረጠም</span>'
+        : `<span class="text-amber-800">⏳ ስልክ ${phones.length}/${guests} • በአካል ${Math.min(ver, guests)}/${guests}</span>`);
+    h += `<p class="font-bold text-emerald-900">🎡 የቡድን ዕጣ (${guests} ሰው • ${phones.length}/${guests} ስልክ): ${statusTxt}</p>`;
+  }
   return h + '</div>';
 }
 function claimOrderPrize(oid) { const o = sharedState.orders.find(x => x.id === oid); if (o && o.instantDraw) { o.instantDraw.claimed = true; saveSharedState(); openCashierTableModal(o.table); showToast('✅ ሽልማቱ ተመዝግቧል'); } }
@@ -5882,13 +6496,56 @@ function refreshDrawHint() { const el = document.getElementById('draw-hint'); if
 </script>
 <script>
 let extraPhones = [];
-function normPhoneList() { const ids = ['cust-phone', ...extraPhones.map((_, i) => 'cust-phone-' + (i + 2))]; return ids.map(id => document.getElementById(id)).filter(Boolean).map(el => normPhone(el.value)).filter(Boolean); }
+function getSavedGroupPhoneMap() {
+  try { return JSON.parse(localStorage.getItem('darik_group_phones') || '{}') || {}; } catch (e) { return {}; }
+}
+function saveGroupPhoneEntry(idx, val) {
+  try {
+    const map = getSavedGroupPhoneMap();
+    if (String(val || '').trim()) map[idx] = String(val).trim();
+    else delete map[idx];
+    localStorage.setItem('darik_group_phones', JSON.stringify(map));
+  } catch (e) {}
+}
+function syncGroupPhoneInput(idx, val) {
+  saveGroupPhoneEntry(idx, val);
+  ['cust-phone-' + idx, 'sheet-phone-' + idx].forEach(id => {
+    const el = document.getElementById(id);
+    if (el && el.value !== val && document.activeElement !== el) el.value = val;
+  });
+  const sheetCountNote = document.getElementById('sheet-group-phones-count');
+  if (sheetCountNote) {
+    const validCnt = getCustPhones().length;
+    sheetCountNote.className = `text-[11px] font-bold ${validCnt >= splitCount ? 'text-emerald-700' : 'text-amber-800'}`;
+    sheetCountNote.textContent = `📱 የተመዘገቡ ትክክለኛ የተለያዩ ስልኮች: ${validCnt}/${splitCount}${validCnt < splitCount ? ' (ዕጣ ለመጫወት የሁሉም ስልክ ያስፈልጋል)' : ' ✅'}`;
+  }
+  if (typeof refreshDrawHint === 'function') refreshDrawHint();
+}
+function normPhoneList() {
+  const out = [];
+  const mainEl = document.getElementById('cust-phone');
+  const sheetMainEl = document.getElementById('sheet-phone-input');
+  const p1 = normPhone((mainEl && mainEl.value) || (sheetMainEl && sheetMainEl.value) || '');
+  if (p1) out.push(p1);
+  const saved = getSavedGroupPhoneMap();
+  const maxIdx = Math.max(splitCount || 1, extraPhones.length + 1);
+  for (let idx = 2; idx <= maxIdx; idx++) {
+    const e1 = document.getElementById('cust-phone-' + idx);
+    const e2 = document.getElementById('sheet-phone-' + idx);
+    const p = normPhone((e1 && e1.value) || (e2 && e2.value) || saved[idx] || '');
+    if (p) out.push(p);
+  }
+  return out;
+}
 function getCustPhones() { return [...new Set(normPhoneList())]; }
 function renderPhoneInputs() {
   const box = document.getElementById('phones-extra'); if (!box) return;
-  const old = {}; box.querySelectorAll('input').forEach(el => old[el.id] = el.value);
+  const old = { ...getSavedGroupPhoneMap() }; box.querySelectorAll('input').forEach(el => { const m = String(el.id || '').match(/^cust-phone-(\d+)$/); if (m && el.value) old[m[1]] = el.value; });
   extraPhones = Array.from({ length: Math.max(0, splitCount - 1) }, (_, i) => i);
-  box.innerHTML = splitCount > 1 ? `<p class="text-[11px] font-extrabold text-amber-900">👥 ከ2 ሰው በላይ ከሆናችሁ ከ1000 ብር በላይ ትዕዛዝ እንደላካችሁ ወዲያውኑ ዕጣው ይከፈትላችኋል (ካሸር መጠበቅ አያስፈልግም)። ስልክ ካስገባችሁ በየስልካችሁ ይመዘገባል።</p>` + extraPhones.map((_, i) => `<input id="cust-phone-${i + 2}" type="tel" inputmode="numeric" placeholder="የሰው ${i + 2} ስልክ 09XXXXXXXX (አማራጭ)" value="${old['cust-phone-' + (i + 2)] || ''}" class="w-full rounded-xl px-3 py-2 text-sm font-bold" />`).join('') : '';
+  box.innerHTML = splitCount > 1
+    ? `<p class="text-[11px] font-extrabold text-amber-900">👥 ለቡድን ዕጣ (${splitCount} ሰው) የሁሉም ሰዎች ስልክ ቁጥር እና በአካል መገኘት ማረጋገጫ ያስፈልጋል።</p>` +
+      extraPhones.map((_, i) => `<input id="cust-phone-${i + 2}" type="tel" inputmode="numeric" placeholder="የሰው ${i + 2} ስልክ 09XXXXXXXX (ለዕጣ ግዴታ)" value="${escHtml(old[i + 2] || '')}" oninput="syncGroupPhoneInput(${i + 2}, this.value)" class="w-full rounded-xl px-3 py-2 text-sm font-bold" />`).join('')
+    : '';
 }
 const _setPeople = setPeople; setPeople = function (d) { _setPeople(d); renderPhoneInputs(); };
 (function () { const h = document.getElementById('draw-hint'); if (h && !document.getElementById('phones-extra')) h.insertAdjacentHTML('beforebegin', '<div id="phones-extra" class="mt-2 space-y-1.5"></div>'); renderPhoneInputs();
@@ -6012,10 +6669,14 @@ h2,h3{font-family:'Noto Serif Ethiopic','Plus Jakarta Sans',serif}
   <button onclick="empPinSubmit()" class="mt-2 w-full brand-gradient text-white font-extrabold py-3 rounded-xl">ግባ</button><button onclick="document.getElementById('modal-emp-pin').classList.add('hidden')" class="mt-2 text-xs font-bold text-emerald-700">ተመለስ</button></div></div>
 <div id="modal-pay" class="hidden fixed inset-0 z-[90] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"><div class="bg-white rounded-3xl p-6 w-full max-w-sm">
   <h3 class="text-lg font-black text-emerald-950">💳 ክፍያ መዝጋት</h3><p class="text-sm font-bold text-emerald-800 mt-0.5">ጠቅላላ: <span id="pay-total"></span> ETB</p>
-  <div class="mt-3 pt-3 border-t">
-    <label for="pay-waiter-name" class="block text-xs font-extrabold text-emerald-950 mb-1.5">🧑‍🍳 የአስተናጋጅ ስም (Waiter Name)</label>
-    <div id="pay-waiter-chips" class="flex flex-wrap gap-1.5 mb-2"></div>
-    <input id="pay-waiter-name" type="text" placeholder="የአስተናጋጁን ስም ይምረጡ ወይም ይጻፉ..." class="w-full rounded-xl px-3 py-2 text-sm font-bold text-emerald-950" onkeydown="if(event.key==='Enter')payFinalize()" />
+  <div class="mt-3 pt-3 border-t space-y-2">
+    <div class="flex items-center justify-between gap-2">
+      <label for="pay-waiter-select" class="text-xs font-extrabold text-emerald-950">🧑‍🍳 የአስተናጋጅ ስም (Waiter Name)</label>
+      <span class="text-[10px] font-bold text-emerald-700">ይምረጡ ወይም ይጻፉ</span>
+    </div>
+    <div id="pay-waiter-chips" class="flex flex-wrap gap-1.5"></div>
+    <select id="pay-waiter-select" onchange="if(this.value)selectPayWaiter(this.value)" class="w-full rounded-xl px-3 py-2 text-sm font-extrabold text-emerald-950"></select>
+    <input id="pay-waiter-name" type="text" oninput="syncPayWaiterFromInput(this.value)" placeholder="ወይም አዲስ የአስተናጋጅ ስም እዚህ ይጻፉ..." class="w-full rounded-xl px-3 py-2 text-sm font-bold text-emerald-950" onkeydown="if(event.key==='Enter')payFinalize()" />
   </div>
   <div class="grid grid-cols-4 gap-1.5 mt-3 text-[11px] font-extrabold" id="pay-quick"></div>
   <div class="grid grid-cols-2 gap-2 mt-3" id="pay-fields"></div><p id="pay-err" class="text-xs text-red-600 font-bold mt-2 min-h-[1rem]"></p>
@@ -6048,21 +6709,26 @@ const _payBase = confirmTablePaid;
 confirmTablePaid = function (id) { openPayModal(id); };
 function getPayWaiterCandidates(o) {
   const set = new Set();
-  const add = v => { const s = String(v || '').trim(); if (s && s !== '—') set.add(s); };
+  const add = v => { const s = String(v || '').trim(); if (s && s !== '—' && s !== 'ባለቤት (PIN አልተዘጋጀም)') set.add(s); };
   if (o) {
     add(o.waiterName); add(o.paidBy); add(o.createdBy);
     (o.items || []).forEach(i => { add(i.servedBy); add(i.collectedBy); add(i.by); });
   }
+  if (typeof getWaiterRoster === 'function') getWaiterRoster().forEach(add);
   if (curEmp && curEmp.name) add(curEmp.name);
   Object.values(staffCache || {}).forEach(s => s && add(s.name));
   Object.values(shiftsToday || {}).forEach(s => s && add(s.name));
   try { JSON.parse(localStorage.getItem('darik_recent_waiters') || '[]').forEach(add); } catch (e) {}
   add('ካሸር');
-  return [...set].slice(0, 8);
+  return [...set].slice(0, 16);
 }
-function selectPayWaiter(name) {
-  const inp = document.getElementById('pay-waiter-name');
-  if (inp) inp.value = name;
+function syncPayWaiterFromInput(val) {
+  const name = String(val || '').trim();
+  const sel = document.getElementById('pay-waiter-select');
+  if (sel) {
+    const hasOpt = [...sel.options].some(op => op.value === name);
+    sel.value = hasOpt ? name : '';
+  }
   document.querySelectorAll('#pay-waiter-chips button').forEach(b => {
     const active = b.dataset.waiter === name;
     b.className = active
@@ -6070,8 +6736,18 @@ function selectPayWaiter(name) {
       : 'px-3 py-1.5 rounded-xl text-xs font-bold bg-[#f5ede0] text-emerald-950 hover:bg-[#ebdecb]';
   });
 }
+function selectPayWaiter(name) {
+  const inp = document.getElementById('pay-waiter-name');
+  if (inp) inp.value = name;
+  syncPayWaiterFromInput(name);
+}
 function openPayModal(id) {
-  const o = sharedState.orders.find(x => x.id === id); if (!o) return; payOrderId = id;
+  let o = sharedState.orders.find(x => x.id === id);
+  if (o && Number(o.table) && o.table !== '🛵 Delivery' && o.table !== 'Takeaway' && typeof consolidateTableOrders === 'function') {
+    o = consolidateTableOrders(Number(o.table)) || o;
+  }
+  if (!o) return;
+  payOrderId = o.id;
   const t = calculateOrderTotals(o).combinedTotal || calculateOrderTotals(o).confirmedTotal;
   document.getElementById('pay-total').textContent = t;
   const chips = getPayWaiterCandidates(o);
@@ -6079,12 +6755,15 @@ function openPayModal(id) {
   if (chipsEl) {
     chipsEl.innerHTML = chips.map(name => `<button type="button" data-waiter="${esc(name)}" onclick="selectPayWaiter(${JSON.stringify(name)})" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-[#f5ede0] text-emerald-950 hover:bg-[#ebdecb]">${esc(name)}</button>`).join('');
   }
-  const knownWaiter = [o.waiterName, o.createdBy, ...(o.items || []).map(i => i.servedBy || i.collectedBy || i.by)].find(x => x && String(x).trim() && x !== '—') || '';
-  const wInp = document.getElementById('pay-waiter-name');
-  if (wInp) {
-    wInp.value = knownWaiter;
-    if (knownWaiter) selectPayWaiter(knownWaiter);
+  const selEl = document.getElementById('pay-waiter-select');
+  if (selEl) {
+    selEl.innerHTML = '<option value="">— አስተናጋጅ ይምረጡ —</option>' + chips.map(name => `<option value="${esc(name)}">${esc(name)}</option>`).join('');
   }
+  const knownWaiter = [o.waiterName, o.createdBy, ...(o.items || []).map(i => i.servedBy || i.collectedBy || i.by)].find(x => x && String(x).trim() && x !== '—' && x !== 'ባለቤት (PIN አልተዘጋጀም)') || '';
+  const wInp = document.getElementById('pay-waiter-name');
+  if (wInp) wInp.value = '';
+  if (knownWaiter) selectPayWaiter(knownWaiter);
+  else syncPayWaiterFromInput('');
   document.getElementById('pay-quick').innerHTML = PAYM.map(([k, l]) => `<button type="button" onclick="payQuick('${k}')" class="bg-[#fdf4df] hover:bg-amber-200/70 rounded-xl py-2">${l}<br>ሁሉንም</button>`).join('');
   document.getElementById('pay-fields').innerHTML = PAYM.map(([k, l]) => `<label class="text-[11px] font-bold text-emerald-900">${l}<input id="pay-${k}" type="number" min="0" inputmode="numeric" value="${k === 'cash' ? t : ''}" class="w-full rounded-xl px-2.5 py-1.5 text-sm font-bold"></label>`).join('');
   document.getElementById('pay-err').textContent = ''; document.getElementById('modal-pay').classList.remove('hidden');
@@ -6094,7 +6773,8 @@ function payQuick(k) { const t = Number(document.getElementById('pay-total').tex
 function payFinalize() {
   const o = sharedState.orders.find(x => x.id === payOrderId); if (!o) return;
   const wInp = document.getElementById('pay-waiter-name');
-  const waiterName = (wInp ? wInp.value : '').trim();
+  const wSel = document.getElementById('pay-waiter-select');
+  const waiterName = ((wInp ? wInp.value : '') || (wSel ? wSel.value : '')).trim();
   if (!waiterName) {
     document.getElementById('pay-err').textContent = '⚠️ እባክዎ የአስተናጋጁን ስም ይምረጡ ወይም ይጻፉ';
     if (wInp) wInp.focus();
@@ -6106,11 +6786,13 @@ function payFinalize() {
   v.cash = t - digital; const used = PAYM.filter(([k]) => v[k] > 0).map(([k]) => k);
   try {
     const prev = JSON.parse(localStorage.getItem('darik_recent_waiters') || '[]');
-    const next = [waiterName, ...prev.filter(x => x !== waiterName)].slice(0, 8);
+    const next = [waiterName, ...prev.filter(x => x !== waiterName)].slice(0, 12);
     localStorage.setItem('darik_recent_waiters', JSON.stringify(next));
   } catch (e) {}
+  if (waiterName !== 'ካሸር' && typeof addSharedWaiter === 'function') addSharedWaiter(waiterName);
   o.payments = v; o.payMethod = used.length > 1 ? 'split' : (used[0] || 'cash'); o.paidBy = waiterName; o.waiterName = waiterName; o.paidTs = Date.now(); lastAct = Date.now();
-  document.getElementById('modal-pay').classList.add('hidden'); audit('payment', `#${o.table} ${t} ETB (${used.join('+')})`, waiterName); _payBase(payOrderId); setTimeout(renderFin, 400);
+  markLocalOrderMutation(o, true);
+  document.getElementById('modal-pay').classList.add('hidden'); audit('payment', `#${o.table} ${t} ETB (${used.join('+')})`, waiterName); _payBase(o.id); setTimeout(renderFin, 400);
 }
 /* finance */
 function todaysPaid() { const d = dayKey(); return sharedState.orders.filter(o => o.status === 'paid' && dayKey(o.paidTs || o.createdTs) === d); }
@@ -6174,7 +6856,57 @@ function printTicket(oid, station) {
 /* waiter POS */
 const W_CATS = [['all', 'ሁሉም'], ['breakfast', '🍳 ቁርስ'], ['gebeta', '🍛 ገበታ'], ['rice', '🍚 ሩዝ'], ['burger', '🍔 በርገር'], ['coffee', '☕ ቡና'], ['hot', '♨️ ትኩስ'], ['cold', '🥤 ቀዝቃዛ'], ['extra', '➕']];
 let wCart = {}, wCat = 'all', wQuery = '', wPrev = null;
-function renderWaiter() { document.getElementById('w-chips').innerHTML = W_CATS.map(([k, l]) => `<button onclick="wCat='${k}';renderWaiter()" class="whitespace-nowrap px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-sm ${wCat === k ? 'bg-emerald-950 text-white' : 'bg-white text-emerald-900'}">${l}</button>`).join(''); renderWaiterList(); renderWaiterCart(); renderWaiterReady(); }
+function getSelectedWaiterSelf() {
+  try {
+    const saved = String(localStorage.getItem('darik_selected_waiter') || '').trim();
+    if (saved) return saved;
+  } catch (e) {}
+  if (curEmp && curEmp.id !== 'owner' && curEmp.name) return curEmp.name;
+  return '';
+}
+function selectWaiterSelf(name) {
+  const clean = String(name || '').trim();
+  if (!clean) return;
+  try { localStorage.setItem('darik_selected_waiter', clean); } catch (e) {}
+  if (typeof addSharedWaiter === 'function' && (!Array.isArray(sharedState.waiters) || !sharedState.waiters.includes(clean))) {
+    addSharedWaiter(clean);
+  }
+  renderWaiterBar();
+  showToast('🧑‍🍳 ' + clean + ' ተመርጧል');
+}
+function quickAddWaiterFromPos() {
+  const inp = document.getElementById('w-new-waiter');
+  const name = (inp ? inp.value : '').trim();
+  if (!name) { showToast('⚠️ እባክዎ የአስተናጋጅ ስም ይጻፉ'); if (inp) inp.focus(); return; }
+  if (typeof addSharedWaiter === 'function') addSharedWaiter(name);
+  try { localStorage.setItem('darik_selected_waiter', name); } catch (e) {}
+  if (inp) inp.value = '';
+  renderWaiterBar();
+  showToast('✅ ' + name + ' ተጨምሯል እና ተመርጧል');
+}
+function renderWaiterBar() {
+  const chipsEl = document.getElementById('w-waiter-chips');
+  if (chipsEl) {
+    const roster = typeof getWaiterRoster === 'function' ? getWaiterRoster() : [];
+    const active = getSelectedWaiterSelf();
+    const list = active && !roster.includes(active) ? [active, ...roster] : roster;
+    chipsEl.innerHTML = list.length
+      ? list.map(name => {
+          const isSel = name === active;
+          return `<button type="button" onclick="selectWaiterSelf(${JSON.stringify(name)})" class="px-3 py-1.5 rounded-xl text-xs font-extrabold transition whitespace-nowrap ${isSel ? 'bg-emerald-950 text-white shadow-sm' : 'bg-[#f5ede0] text-emerald-950 hover:bg-[#ebdecb]'}">${isSel ? '✓ ' : ''}${esc(name)}</button>`;
+        }).join('')
+      : '<span class="text-xs font-bold text-amber-800">ስምዎን በቀኝ በኩል (+ ጨምር) ይጻፉ</span>';
+  }
+  const codePill = document.getElementById('w-cafe-code-pill');
+  if (codePill && typeof isAnyStaff === 'function' && isAnyStaff() && typeof getCafeCheckinCode === 'function') {
+    codePill.textContent = '🔐 Check-In ኮድ: ' + getCafeCheckinCode();
+  }
+}
+function renderWaiter() {
+  renderWaiterBar();
+  document.getElementById('w-chips').innerHTML = W_CATS.map(([k, l]) => `<button onclick="wCat='${k}';renderWaiter()" class="whitespace-nowrap px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-sm ${wCat === k ? 'bg-emerald-950 text-white' : 'bg-white text-emerald-900'}">${l}</button>`).join('');
+  renderWaiterList(); renderWaiterCart(); renderWaiterReady();
+}
 function renderWaiterList() {
   const _t = parseInt(document.getElementById('w-table').value, 10), _eo = _t ? getActiveTableOrder(_t) : null, exQty = {}; (_eo ? _eo.items : []).forEach(x => { const k = itemMid(x); if (k) exQty[k] = (exQty[k] || 0) + x.qty; });
   const q = wQuery.trim().toLowerCase(); const items = getEffectiveMenuItems(false).filter(i => (wCat === 'all' || i.sub === wCat) && (!q || (i.am + ' ' + i.en).toLowerCase().includes(q)));
@@ -6185,15 +6917,21 @@ function wNote(id, v) { if (wCart[id]) wCart[id].note = v.trim(); renderWaiterCa
 function renderWaiterCart() { const m = getEffectiveMenuItems(true), e = Object.entries(wCart); let t = 0; document.getElementById('w-cart').innerHTML = e.length ? e.map(([id, c]) => { const it = m.find(x => x.id === id); t += it.price * c.qty; return `<p>${c.qty}× <b>${esc(it.am)}</b> — ${it.price * c.qty}${c.note ? `<br><span class="text-amber-700">📝 ${esc(c.note)}</span>` : ''}</p>`; }).join('') + `<p class="font-extrabold border-t pt-1 mt-1">ጠቅላላ: ${t} ETB</p>` : '<p class="text-gray-500">ዕቃ ይምረጡ</p>'; }
 function wSend() {
   const e = Object.entries(wCart); if (!e.length) return showToast('እባክዎ መጀመሪያ ዕቃ ይምረጡ!');
-  if (!Object.keys(staffCache).length) showToast('⚠️ ሰራተኞች አልተመዘገቡም — ባለቤቱ PIN ያስመዝግብ፣ አለዚያ ትዕዛዙ በማን እንደተላከ አይታወቅም');
-  curEmp = null; lastAct = 0;
-  requireEmployee(() => {
+  const chosenWaiter = getSelectedWaiterSelf();
+  const dispatchWaiterOrder = (byName) => {
+    const by = String(byName || '').trim();
+    if (!by) {
+      showToast('⚠️ እባክዎ ከላይ የአስተናጋጅ ስም ይምረጡ ወይም አዲስ ይጻፉ!');
+      const ni = document.getElementById('w-new-waiter'); if (ni) ni.focus();
+      return;
+    }
     const raw = document.getElementById('w-table').value.trim();
     const parsedTbl = parseInt(raw, 10);
     const tbl = (!isNaN(parsedTbl) && parsedTbl >= 1 && parsedTbl <= 50) ? parsedTbl : 'Takeaway';
-    const m = getEffectiveMenuItems(true), by = curEmp ? curEmp.name : 'አስተናጋጅ';
+    const m = getEffectiveMenuItems(true);
     const items = e.map(([id, c]) => { const x = m.find(y => y.id === id); return { uid: `${id}_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`, id: x.id, am: x.am, en: x.en, cat: x.cat, price: x.price, qty: c.qty, ready: false, stage: 'new', note: c.note || '', by }; });
-    const ex = typeof tbl === 'number' ? getActiveTableOrder(tbl) : null; let ord;
+    const ex = typeof tbl === 'number' ? (typeof consolidateTableOrders === 'function' ? consolidateTableOrders(tbl) : getActiveTableOrder(tbl)) : null;
+    let ord;
     if (ex) {
       ex.items.push(...items);
       ex.total = calculateOrderTotals(ex).confirmedTotal;
@@ -6206,6 +6944,10 @@ function wSend() {
       ord = { id: `POS-${Math.floor(1000 + Math.random() * 9000)}`, table: tbl, source: 'Waiter POS', status: 'active', items, pendingItems: [], tip: 0, pendingTip: 0, total: items.reduce((a, i) => a + i.price * i.qty, 0), note: '', seenKitchen: false, seenBarista: false, createdBy: by, waiterName: by, createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), createdTs: Date.now() };
       sharedState.orders.unshift(ord);
     }
+    markLocalOrderMutation(ord, false);
+    if (typeof addSharedWaiter === 'function' && (!Array.isArray(sharedState.waiters) || !sharedState.waiters.includes(by))) {
+      sharedState.waiters = [...normalizeArray(sharedState.waiters), by];
+    }
     const itemsTotal = items.reduce((a, i) => a + Number(i.price) * Number(i.qty), 0);
     const tblLabel = tbl === 'Takeaway' ? '🛍️ Takeaway' : `🪑 ጠረጴዛ #${tbl}`;
     if (!Array.isArray(sharedState.alerts)) sharedState.alerts = [];
@@ -6217,9 +6959,17 @@ function wSend() {
       ts: Date.now(),
       time: nowTime()
     });
-    wCart = {}; document.getElementById('w-table').value = ''; saveSharedState(); audit('order_sent', `#${ord.table} ${items.length} ዕቃ`, by); showToast('🚀 ትዕዛዙ ወደ ካሸር፣ ኪችን እና ባሬስታ ተልኳል — 👤 ' + by); renderWaiter(); curEmp = null; lastAct = 0; updEmpBar();
+    wCart = {}; document.getElementById('w-table').value = ''; saveSharedState(); audit('order_sent', `#${ord.table} ${items.length} ዕቃ`, by); showToast('🚀 ትዕዛዙ ወደ ካሸር፣ ኪችን እና ባሬስታ ተልኳል — 👤 ' + by); renderWaiter(); updEmpBar();
     if (typeof printConfirmedOrderPaper === 'function') { printConfirmedOrderPaper(ord, 'waiter', items); }
-  });
+  };
+  if (chosenWaiter) {
+    dispatchWaiterOrder(chosenWaiter);
+  } else if (Object.keys(staffCache).length > 0) {
+    requireEmployee(() => dispatchWaiterOrder(curEmp ? curEmp.name : ''));
+  } else {
+    showToast('⚠️ እባክዎ መጀመሪያ ከላይ የአስተናጋጅ ስም ይምረጡ ወይም ይጻፉ!');
+    const ni = document.getElementById('w-new-waiter'); if (ni) ni.focus();
+  }
 }
 function readyList() { const r = []; sharedState.orders.forEach(o => { if (o.status === 'paid') return; o.items.forEach(i => { if (i.ready && !i.served) r.push({ o, i }); }); }); return r; }
 function renderWaiterReady() { const r = readyList(), el = document.getElementById('w-ready'); if (!el) return; el.innerHTML = r.length ? r.map(({ o, i }) => `<div class="flex items-center justify-between gap-2 bg-[#f7efe3] rounded-xl px-3 py-2"><span><b>${o.table === 'Takeaway' ? '🛍️' : '🪑 #' + esc(o.table)}</b> ${i.qty}× ${esc(i.am)} ${i.readyTs ? '<span class="text-gray-500">(' + Math.floor((Date.now() - i.readyTs) / 60000) + ' ደ.)</span>' : ''}</span><button onclick="wServe('${o.id}','${i.uid}')" class="bg-emerald-700 text-white font-extrabold px-2.5 py-1 rounded-lg">ደርሷል</button></div>`).join('') : '<p class="text-gray-500">ለማድረስ የሚጠብቅ የለም</p>'; }
@@ -6316,6 +7066,44 @@ setInterval(() => { if (currentTab === 'live') renderLive(); }, 5000);
 #view-kitchen .dk-card:hover,#view-barista .dk-card:hover,#view-cashier .dk-card:hover,#view-waiter .dk-card:hover,#view-live .dk-card:hover,#view-stock .dk-card:hover{transform:none!important}
 </style>
 <script>document.body.dataset.role = new URLSearchParams(location.search).get('role') || 'staff';</script>
+<!-- Group Draw Opt-In Prompt Modal -->
+<div id="modal-draw-invite" class="hidden fixed inset-0 z-[93] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target===this)dismissDrawInvite()">
+  <div class="bg-white rounded-3xl p-6 w-full max-w-md shadow-2xl space-y-4 text-center">
+    <div class="w-14 h-14 mx-auto rounded-2xl bg-[#fdf4df] flex items-center justify-center text-3xl">🎡</div>
+    <div>
+      <h3 class="text-lg sm:text-xl font-black text-emerald-950">የቡድን ዕጣ ጨዋታ ብቁ ሆናችኋል!</h3>
+      <p id="draw-invite-sub" class="text-xs sm:text-sm text-emerald-800 mt-1 font-semibold"></p>
+    </div>
+    <div class="bg-[#f5ede0] rounded-2xl p-3.5 text-left text-xs text-emerald-950 space-y-1.5">
+      <p class="font-extrabold">🎮 መጫወት ከፈለጉ የሚያስፈልጉ 2 መስፈርቶች፦</p>
+      <p id="draw-invite-req-phones">1️⃣ ለሁሉም ሰዎች የተለያዩ ስልክ ቁጥሮች መመዝገብ (ግዴታ)</p>
+      <p>2️⃣ ሁሉም ሰዎች በካፌው በአካል መኖራቸውን ማረጋገጥ (በየስልካቸው Check-In ወይም በአስተናጋጅ ማረጋገጫ)</p>
+    </div>
+    <div class="space-y-2 pt-1">
+      <button type="button" onclick="acceptDrawInvite()" class="w-full brand-gradient hover:opacity-95 text-white font-extrabold py-3.5 px-4 rounded-xl text-sm shadow-lg">
+        🎮 አዎ፣ መጫወት እንፈልጋለን (ቀጥል)
+      </button>
+      <button type="button" onclick="dismissDrawInvite()" class="w-full bg-[#f5ede0] hover:bg-[#ebdecb] text-emerald-950 font-bold py-2.5 px-4 rounded-xl text-xs sm:text-sm">
+        ✕ አይ፣ አሁን ይቅርብኝ
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- Group Draw Mandatory Phones + Anti-Cheat Presence Verification Modal -->
+<div id="modal-group-verify" class="hidden fixed inset-0 z-[94] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this)closeGroupVerifyModal()">
+  <div class="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-lg max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
+    <div class="brand-gradient text-white p-4 flex items-center justify-between gap-2">
+      <div>
+        <h3 class="font-extrabold text-base sm:text-lg">🎡 የቡድን ዕጣ ማረጋገጫ</h3>
+        <p id="gv-order-meta" class="text-[11px] text-amber-200 font-semibold"></p>
+      </div>
+      <button type="button" onclick="closeGroupVerifyModal()" class="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white font-bold flex items-center justify-center">✕</button>
+    </div>
+    <div id="gv-body" class="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4 text-sm"></div>
+  </div>
+</div>
+
 <div id="modal-wheel" class="hidden fixed inset-0 z-[95] bg-[#fbf7f0] overflow-y-auto"><div class="max-w-md mx-auto p-5 text-center">
   <button onclick="closeWheel()" class="float-right w-9 h-9 rounded-full bg-[#f5ede0] hover:bg-[#ebdecb] font-bold">✕</button>
   <h2 class="text-2xl font-black text-emerald-950 mt-2">🎡 የዳሪክ ዕጣ ጨዋታ</h2><p id="wheel-info" class="text-sm text-emerald-700 mt-1"></p>
@@ -6329,7 +7117,13 @@ let WH = null;
   h += `<path d="M0 0 L${98 * Math.cos(a0)} ${98 * Math.sin(a0)} A98 98 0 0 1 ${98 * Math.cos(a1)} ${98 * Math.sin(a1)} Z" fill="${i % 2 ? '#6f4322' : '#e8c76a'}" stroke="#fff" stroke-width="1.5"/><text x="${62 * Math.cos(am)}" y="${62 * Math.sin(am) + 6}" font-size="18" text-anchor="middle">${i % 2 ? '😊' : '🎁'}</text>`; }
   svg.innerHTML = '<g id="wheel-g">' + h + '</g><circle r="9" fill="#fff" stroke="#c8a24a" stroke-width="3"/>'; })();
 function wheelSet(i) { document.getElementById('wheel-info').textContent = i; }
-function closeWheel() { document.getElementById('modal-wheel').classList.add('hidden'); if (typeof lookupMyPoints === 'function' && getCustPhone()) lookupMyPoints(); }
+function closeWheel() {
+  const mw = document.getElementById('modal-wheel');
+  if (mw) mw.classList.add('hidden');
+  if (typeof renderAllViews === 'function') renderAllViews();
+  if (typeof lookupMyPoints === 'function' && getCustPhone()) lookupMyPoints();
+  if (typeof syncMode !== 'undefined' && syncMode === 'customer' && typeof customerFlush === 'function') customerFlush();
+}
 function openWheel(p, ts, won, chances) {
   WH = { p, ts, won, chances, s: 0, rot: 0, busy: false }; const g = document.getElementById('wheel-svg'); g.style.transition = 'none'; g.style.transform = 'rotate(0deg)';
   document.getElementById('wheel-result').textContent = ''; document.getElementById('wheel-btn').classList.remove('hidden'); document.getElementById('wheel-btn').textContent = '🎯 አሽከርክር!';
@@ -6343,20 +7137,384 @@ function spinWheel() {
   setTimeout(() => { WH.s++; const r = document.getElementById('wheel-result'); r.textContent = win ? `🎉 እንኳን ደስ አለዎት! ${LOYALTY.PRIZE} አሸንፈዋል — ለካሸሩ ያሳዩ!` : '😊 በዚህ ጊዜ አልወጣም — ሌላ ጊዜ እንደገና!'; if (win) beep();
     if (WH.s < WH.chances) { const b = document.getElementById('wheel-btn'); b.textContent = '🎯 ሁለተኛ ዕድል!'; b.classList.remove('hidden'); WH.busy = false; } else { try { localStorage.setItem('darik_rev_' + WH.p + WH.ts, '1'); } catch (e) {} WH.busy = true; } }, 4400);
 }
-async function triggerGroupDrawOnOrder(o) {
-  if (!o) return;
-  const guests = Math.max(Number(o.guestCount) || 1, splitCount || 1);
+
+function getGroupDrawState(o) {
+  if (!o) return null;
+  const guests = Math.max(Number(o.guestCount) || 1, Number(splitCount) || 1);
   const tot = calculateOrderTotals(o).combinedTotal;
-  if (guests < LOYALTY.GROUP_MIN || tot <= LOYALTY.DRAW_MIN_TOTAL) return;
+  const phones = getUniqueValidPhones([o.phone, ...normalizeArray(o.phones), ...getCustPhones()]);
+  const verifiedCheckins = normalizeArray(o.presenceCheckins).filter(c => c && c.codeOk);
+  const staffVerified = Number(o.presenceVerifiedCount) || 0;
+  const verifiedCount = Math.max(staffVerified, verifiedCheckins.length);
+  const totalOk = tot > LOYALTY.DRAW_MIN_TOTAL;
+  const guestsOk = guests >= LOYALTY.GROUP_MIN;
+  const phonesOk = phones.length >= guests;
+  const presenceOk = staffVerified >= guests || verifiedCheckins.length >= guests;
+  return {
+    o, guests, tot, phones, verifiedCheckins, staffVerified, verifiedCount,
+    eligible: guestsOk && totalOk,
+    guestsOk, totalOk, phonesOk, presenceOk,
+    canSpin: guestsOk && totalOk && phonesOk && presenceOk
+  };
+}
+
+function promptGroupDrawOptIn(order) {
+  const o = typeof order === 'string' ? sharedState.orders.find(x => x.id === order) : order;
+  if (!o || o.status === 'paid' || o.drawTriggered) return;
+  let locallyDismissed = false;
+  try { locallyDismissed = localStorage.getItem('darik_draw_dismissed_' + o.id) === '1'; } catch (e) {}
+  if (o.drawInviteDismissed || locallyDismissed) return;
+  const st = getGroupDrawState(o);
+  if (!st || !st.eligible) return;
+  window._drawInviteOrderId = o.id;
+  const loc = o.table === 'Takeaway' ? '🛍️ Takeaway' : `ጠረጴዛ #${o.table}`;
+  const subEl = document.getElementById('draw-invite-sub');
+  if (subEl) subEl.textContent = `${loc} • ${st.guests} ሰው • ${st.tot} ETB — በነጻ ዕጣ ጨዋታ መሞከር ይፈልጋሉ?`;
+  const reqEl = document.getElementById('draw-invite-req-phones');
+  if (reqEl) reqEl.textContent = `1️⃣ የሁሉም ${st.guests} ሰዎች የተለያዩ ስልክ ቁጥሮች መመዝገብ (${st.phones.length}/${st.guests})`;
+  const modal = document.getElementById('modal-draw-invite');
+  if (modal) modal.classList.remove('hidden');
+}
+
+function acceptDrawInvite() {
+  const modal = document.getElementById('modal-draw-invite');
+  if (modal) modal.classList.add('hidden');
+  const oid = window._drawInviteOrderId || (getActiveTableOrder(customerTable) || {}).id;
+  if (oid) openGroupVerifyModal(oid);
+}
+
+function dismissDrawInvite() {
+  const modal = document.getElementById('modal-draw-invite');
+  if (modal) modal.classList.add('hidden');
+  const oid = window._drawInviteOrderId;
+  if (!oid) return;
+  try { localStorage.setItem('darik_draw_dismissed_' + oid, '1'); } catch (e) {}
+  const o = sharedState.orders.find(x => x.id === oid);
+  if (o) {
+    o.drawInviteDismissed = true;
+    markLocalOrderMutation(o, false);
+    saveSharedState();
+  }
+  showToast('እሺ! መጫወት ከፈለጉ ከታች ያለውን የዕጣ ቁልፍ መጫን ይችላሉ።');
+}
+
+function renderLockedGroupDrawCard(order) {
+  const box = document.getElementById('locked-group-draw-card');
+  if (!box) return;
+  if (!order || order.status === 'paid') { box.innerHTML = ''; return; }
+  const st = getGroupDrawState(order);
+  if (!st) { box.innerHTML = ''; return; }
+  if (!st.eligible) {
+    if (st.totalOk && st.guests < LOYALTY.GROUP_MIN) {
+      box.innerHTML = `<div class="bg-[#fdf4df] rounded-2xl p-3.5 text-xs flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p class="font-extrabold text-amber-950">🎡 የቡድን ዕጣ ጨዋታ ይፈልጋሉ?</p>
+          <p class="text-[11px] text-amber-800">ከ1000 ETB በላይ ትዕዛዝ አለዎት — 2 ወይም ከዚያ በላይ ሰው ከሆናችሁ ከላይ የሰው ብዛት (+) ይጨምሩ</p>
+        </div>
+      </div>`;
+    } else {
+      box.innerHTML = '';
+    }
+    return;
+  }
+  if (order.drawTriggered) {
+    box.innerHTML = `<div class="bg-[#e9f6ef] rounded-2xl p-3.5 text-xs flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <p class="font-extrabold text-emerald-950">🎡 የቡድን ዕጣ ተከፍቷል (${st.guests} ሰው)</p>
+        <p class="text-[11px] text-emerald-800">${order.instantDraw && order.instantDraw.won > 0 ? '🎉 ' + order.instantDraw.won + '× ' + LOYALTY.PRIZE + ' አሸንፈዋል — ለካሸሩ ያሳዩ!' : 'ውጤቱን እንደገና ማየት ይችላሉ'}</p>
+      </div>
+      <button type="button" onclick="openWheelPage()" class="bg-emerald-900 hover:bg-emerald-950 text-white font-extrabold px-3.5 py-2 rounded-xl text-xs">🎡 ዕጣውን እይ</button>
+    </div>`;
+    return;
+  }
+  box.innerHTML = `<div class="bg-[#fdf4df] rounded-2xl p-4 space-y-2.5">
+    <div class="flex items-start justify-between gap-2">
+      <div>
+        <p class="text-sm font-extrabold text-emerald-950">🎡 የቡድን ዕጣ ጨዋታ መጫወት ይፈልጋሉ?</p>
+        <p class="text-xs text-emerald-800 mt-0.5">ለ ${st.guests}ቱም ሰዎች ስልክ እና በአካል መገኘት ማረጋገጫ ያስፈልጋል</p>
+      </div>
+      <span class="text-[11px] font-extrabold bg-white px-2.5 py-1 rounded-xl text-emerald-950 whitespace-nowrap">📱 ${Math.min(st.phones.length, st.guests)}/${st.guests} • 🧍 ${Math.min(st.verifiedCount, st.guests)}/${st.guests}</span>
+    </div>
+    <button type="button" onclick="openGroupVerifyModal('${esc(order.id)}')" class="w-full brand-gradient hover:opacity-95 text-white font-extrabold py-2.5 px-4 rounded-xl text-xs sm:text-sm shadow">
+      🎮 አዎ፣ መጫወት እንፈልጋለን — አረጋግጥና ተጫወት
+    </button>
+  </div>`;
+}
+
+function closeGroupVerifyModal() {
+  window._gvOrderId = null;
+  const m = document.getElementById('modal-group-verify');
+  if (m) m.classList.add('hidden');
+}
+
+function openGroupVerifyModal(orderId) {
+  const o = sharedState.orders.find(x => x.id === orderId) || getActiveTableOrder(customerTable);
+  if (!o) { showToast('⚠️ ክፍት ትዕዛዝ አልተገኘም'); return; }
+  window._gvOrderId = o.id;
+  const m = document.getElementById('modal-group-verify');
+  if (m) m.classList.remove('hidden');
+  renderGroupVerifyModal(o.id, true);
+}
+
+function renderGroupVerifyModal(orderId, force) {
+  const o = sharedState.orders.find(x => x.id === (orderId || window._gvOrderId));
+  const body = document.getElementById('gv-body');
+  if (!o || !body) return;
+  if (!force) {
+    const ae = document.activeElement;
+    if (ae && body.contains(ae) && ae.matches('input')) return;
+  }
+  const st = getGroupDrawState(o);
+  const metaEl = document.getElementById('gv-order-meta');
+  if (metaEl) metaEl.textContent = `${o.table === 'Takeaway' ? '🛍️ Takeaway' : '🪑 ጠረጴዛ #' + o.table} • ${st.guests} ሰው • ${st.tot} ETB`;
+
+  const devId = getDeviceId();
+  const existingCheckinHere = st.verifiedCheckins.find(c => c.deviceId === devId);
+  const myPhoneGuess = existingCheckinHere ? existingCheckinHere.phone : (st.phones.find(p => !st.verifiedCheckins.some(c => c.phone === p)) || st.phones[0] || getCustPhone() || '');
+  const fb = o.lastCheckinFeedback && o.lastCheckinFeedback.deviceId === devId && (Date.now() - (o.lastCheckinFeedback.ts || 0) < 45000) ? o.lastCheckinFeedback : null;
+  const pendingHere = Array.isArray(window._pendingCheckins) && window._pendingCheckins.some(c => c.orderId === o.id);
+
+  let phoneFieldsHtml = '';
+  for (let i = 0; i < st.guests; i++) {
+    phoneFieldsHtml += `<input id="gv-phone-${i}" type="tel" inputmode="numeric" placeholder="የሰው ${i + 1} ስልክ (09XXXXXXXX — ግዴታ)" value="${esc(st.phones[i] || '')}" class="w-full rounded-xl px-3 py-2 text-sm font-bold tabular-nums" />`;
+  }
+
+  const missingReasons = [];
+  if (!st.totalOk) missingReasons.push(`ከ${LOYALTY.DRAW_MIN_TOTAL} ETB በላይ ትዕዛዝ ያስፈልጋል`);
+  if (!st.phonesOk) missingReasons.push(`የ ${st.guests - st.phones.length} ሰው ስልክ ቁጥር ይቀራል`);
+  if (!st.presenceOk) missingReasons.push(`የ ${Math.max(0, st.guests - st.verifiedCount)} ሰው በአካል መገኘት ማረጋገጫ ይቀራል`);
+
+  const staffConfirmed = st.staffVerified >= st.guests;
+
+  body.innerHTML = `
+    <div class="bg-[#f5ede0] rounded-2xl p-3.5 space-y-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <h4 class="font-extrabold text-emerald-950 text-sm">1️⃣ የሁሉም ${st.guests} ሰዎች ስልክ ቁጥር (ግዴታ)</h4>
+        <span class="text-xs font-black px-2 py-0.5 rounded-lg ${st.phonesOk ? 'bg-emerald-700 text-white' : 'bg-amber-200 text-amber-950'}">${Math.min(st.phones.length, st.guests)}/${st.guests} ${st.phonesOk ? '✓' : ''}</span>
+      </div>
+      <p class="text-[11px] text-emerald-800">ዕጣ ለመጫወት የእያንዳንዱ ሰው የተለያየ ትክክለኛ ስልክ (09... ወይም 07...) መመዝገብ አለበት።</p>
+      <div class="space-y-1.5">${phoneFieldsHtml}</div>
+      <button type="button" onclick="saveGroupVerifyPhones('${esc(o.id)}')" class="w-full bg-emerald-900 hover:bg-emerald-950 text-white font-extrabold py-2.5 rounded-xl text-xs">
+        💾 ${st.guests}ቱን ስልኮች አስቀምጥ
+      </button>
+    </div>
+
+    <div class="bg-[#fdf4df] rounded-2xl p-3.5 space-y-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <h4 class="font-extrabold text-amber-950 text-sm">2️⃣ የ ${st.guests}ቱም ሰዎች በአካል መገኘት ማረጋገጫ (Anti-Cheat)</h4>
+        <span class="text-xs font-black px-2 py-0.5 rounded-lg ${st.presenceOk ? 'bg-emerald-700 text-white' : 'bg-amber-200 text-amber-950'}">${Math.min(st.verifiedCount, st.guests)}/${st.guests} ${st.presenceOk ? '✓' : ''}</span>
+      </div>
+      <p class="text-[11px] text-amber-900">ያልመጣ ሰው ስልክ በማስገባት እንዳይጭበረበር ሁሉም ${st.guests} ሰዎች በአካል መኖራቸው በ<strong>Check-In</strong> ወይም በ<strong>አስተናጋጅ/ካሸር</strong> መረጋገጥ አለበት።</p>
+
+      ${staffConfirmed
+        ? `<div class="bg-[#e9f6ef] text-emerald-900 rounded-xl p-2.5 text-xs font-extrabold">✅ ${st.guests}ቱም ሰዎች በጠረጴዛው ላይ በአካል መኖራቸው በ ${esc(o.presenceVerifiedBy || 'ሰራተኛ')} ተረጋግጧል!</div>`
+        : `<div class="bg-white rounded-xl p-3 space-y-2">
+             <p class="text-xs font-extrabold text-emerald-950">📱 ዘዴ ሀ፡ እያንዳንዱ ሰው በየራሱ ስልክ Check-In ያድርግ</p>
+             <div class="flex flex-wrap gap-1.5">
+               ${st.verifiedCheckins.length
+                 ? st.verifiedCheckins.map(c => `<span class="text-[11px] font-extrabold bg-[#e9f6ef] text-emerald-900 px-2.5 py-1 rounded-lg">✅ ${esc(c.phone)}</span>`).join('')
+                 : '<span class="text-[11px] text-gray-500">ገና Check-In ያደረገ የለም (0/' + st.guests + ')</span>'}
+             </div>
+             ${existingCheckinHere
+               ? `<p class="text-xs font-extrabold text-emerald-800">✓ ይህ ስልክ በ ${esc(existingCheckinHere.phone)} Check-In አድርጓል። ቀሪዎቹ ጓደኞችዎ በየራሳቸው ስልክ እንዲገቡ ከታች Link ይላኩላቸው፦</p>`
+               : `<div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                    <input id="gv-checkin-phone" type="tel" inputmode="numeric" value="${esc(myPhoneGuess)}" placeholder="የእኔ ስልክ (09XXXXXXXX)" class="rounded-xl px-3 py-2 text-xs font-bold tabular-nums" />
+                    <input id="gv-cafe-code" type="tel" inputmode="numeric" maxlength="4" placeholder="የካፌው Check-In ኮድ (4 አሃዝ)" class="rounded-xl px-3 py-2 text-xs font-bold tabular-nums" />
+                  </div>
+                  <button type="button" onclick="submitGuestCheckin('${esc(o.id)}')" class="w-full bg-amber-600 hover:bg-amber-700 text-white font-extrabold py-2 rounded-xl text-xs">
+                    📍 እኔ እዚህ ነኝ (Check-In አድርግ)
+                  </button>`}
+             <button type="button" onclick="copyCheckinLink('${esc(o.id)}')" class="w-full bg-[#f5ede0] hover:bg-[#ebdecb] text-emerald-950 font-extrabold py-2 rounded-xl text-xs">
+               🔗 ለጓደኞች Check-In Link ቅዳ (Share)
+             </button>
+             ${pendingHere ? '<p class="text-[11px] font-bold text-amber-800">⏳ Check-In ኮዱ ከካሸሩ ጋር እየተረጋገጠ ነው...</p>' : ''}
+             ${fb ? `<p class="text-xs font-extrabold ${fb.ok ? 'text-emerald-800' : 'text-red-700'}">${esc(fb.msg)}</p>` : ''}
+           </div>
+           <div class="bg-white rounded-xl p-3 space-y-1.5">
+             <p class="text-xs font-extrabold text-emerald-950">🧑‍🍳 ዘዴ ለ፡ በአስተናጋጅ / ካሸር ማረጋገጥ</p>
+             <p class="text-[11px] text-emerald-800">ስልክ ለሌላቸው ወይም Link መክፈት ላልፈለጉ፦ አስተናጋጁ ወይም ካሸሩ ${st.guests}ቱም ሰዎች ጠረጴዛው ላይ መኖራቸውን በ1 ንክኪ ያረጋግጣል።</p>
+             ${typeof isAnyStaff === 'function' && isAnyStaff()
+               ? `<button type="button" onclick="staffVerifyTablePresence('${esc(o.id)}')" class="w-full bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold py-2 rounded-xl text-xs">✅ ${st.guests}ቱም ሰዎች በአካል አሉ (አረጋግጥ)</button>`
+               : ''}
+           </div>`}
+    </div>
+
+    <div class="pt-1 space-y-2">
+      ${st.canSpin
+        ? `<button type="button" onclick="startVerifiedGroupWheel('${esc(o.id)}')" class="w-full brand-gradient hover:opacity-95 text-white font-black py-3.5 rounded-2xl text-sm shadow-lg">🎡 ሁሉም ተረጋግጧል — አሁን ዕጣውን አሽከርክር!</button>`
+        : `<button type="button" disabled class="w-full bg-gray-200 text-gray-500 font-extrabold py-3 rounded-2xl text-xs cursor-not-allowed">🔒 ዕጣውን ለመክፈት የሚቀሩ መስፈርቶች</button>
+           <div class="text-xs font-bold text-red-700 bg-red-50 rounded-xl p-2.5 space-y-0.5">${missingReasons.map(r => `<p>• ${esc(r)}</p>`).join('')}</div>`}
+    </div>
+  `;
+}
+
+function saveGroupVerifyPhones(orderId) {
+  const o = sharedState.orders.find(x => x.id === (orderId || window._gvOrderId));
+  if (!o) return;
+  const guests = Math.max(Number(o.guestCount) || 1, Number(splitCount) || 1);
+  const rawVals = [];
+  let hasInvalid = false;
+  for (let i = 0; i < guests; i++) {
+    const el = document.getElementById('gv-phone-' + i);
+    const raw = (el ? el.value : '').trim();
+    if (!raw) continue;
+    const p = normPhone(raw);
+    if (!p) { hasInvalid = true; break; }
+    rawVals.push(p);
+    if (i === 0) {
+      const m1 = document.getElementById('cust-phone'), s1 = document.getElementById('sheet-phone-input');
+      if (m1) m1.value = p; if (s1) s1.value = p;
+      try { localStorage.setItem('darik_phone', p); } catch (e) {}
+    } else {
+      syncGroupPhoneInput(i + 1, p);
+    }
+  }
+  if (hasInvalid) {
+    showToast('⚠️ እባክዎ ትክክለኛ የኢትዮጵያ ስልክ ቁጥር (09... ወይም 07...) ያስገቡ');
+    return;
+  }
+  const unique = getUniqueValidPhones(rawVals);
+  if (rawVals.length > unique.length) {
+    showToast('⚠️ ተመሳሳይ ስልክ ቁጥር ለሁለት ሰው መጠቀም አይቻልም — የተለያዩ ስልኮች ያስገቡ!');
+  }
+  o.phones = unique;
+  if (unique.length) o.phone = unique[0];
+  markLocalOrderMutation(o, false);
+  saveSharedState();
+  if (unique.length >= guests) showToast(`✅ የ ${guests}ቱም ሰዎች ስልክ ተመዝግቧል!`);
+  else showToast(`💾 ${unique.length}/${guests} ስልክ ተቀምጧል (${guests - unique.length} ይቀራል)`);
+  renderGroupVerifyModal(o.id, true);
+}
+
+async function submitGuestCheckin(orderId) {
+  const o = sharedState.orders.find(x => x.id === (orderId || window._gvOrderId));
+  if (!o) return;
+  const phoneInp = document.getElementById('gv-checkin-phone');
+  const codeInp = document.getElementById('gv-cafe-code');
+  const phone = normPhone(phoneInp ? phoneInp.value : '');
+  const cafeCode = String(codeInp ? codeInp.value : '').trim();
+  if (!phone) { showToast('⚠️ ትክክለኛ ስልክ ቁጥር (09.../07...) ያስገቡ'); if (phoneInp) phoneInp.focus(); return; }
+  if (!/^\d{4}$/.test(cafeCode)) { showToast('⚠️ ከካሸር ወይም አስተናጋጅ ባለ 4 አሃዝ Check-In ኮድ ይጠይቁ'); if (codeInp) codeInp.focus(); return; }
+
+  const devId = getDeviceId();
+  o.presenceCheckins = normalizeArray(o.presenceCheckins);
+  const existingDev = o.presenceCheckins.find(c => c && c.deviceId === devId && c.codeOk);
+  if (existingDev && existingDev.phone !== phone) {
+    showToast('❌ አንድ ስልክ ለ1 ሰው ብቻ ነው Check-In ማድረግ የሚችለው!');
+    return;
+  }
+
+  if (!db || (typeof isAnyStaff === 'function' && isAnyStaff())) {
+    const expected = getCafeCheckinCode();
+    if (cafeCode !== expected) {
+      o.lastCheckinFeedback = { deviceId: devId, ok: false, msg: '❌ የካፌው Check-In ኮድ ትክክል አይደለም! ከካሸር ወይም አስተናጋጅ ይጠይቁ።', ts: Date.now() };
+      renderGroupVerifyModal(o.id, true);
+      return;
+    }
+    o.phones = getUniqueValidPhones([...normalizeArray(o.phones), phone]);
+    if (!o.phone) o.phone = o.phones[0] || phone;
+    o.presenceCheckins = o.presenceCheckins.filter(c => c && c.deviceId !== devId && c.phone !== phone);
+    o.presenceCheckins.push({ phone, deviceId: devId, ts: Date.now(), codeOk: true });
+    o.lastCheckinFeedback = { deviceId: devId, ok: true, msg: `✅ ${phone} በአካል መገኘቱ ተረጋግጧል!`, ts: Date.now() };
+    markLocalOrderMutation(o, false);
+    saveSharedState();
+    showToast(`✅ ${phone} Check-In ተረጋግጧል!`);
+    renderGroupVerifyModal(o.id, true);
+    return;
+  }
+
+  if (!Array.isArray(window._pendingCheckins)) window._pendingCheckins = [];
+  window._pendingCheckins.push({
+    cid: 'chk_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    orderId: o.id,
+    table: o.table,
+    phone,
+    deviceId: devId,
+    cafeCode,
+    ts: Date.now()
+  });
+  renderGroupVerifyModal(o.id, true);
+  if (typeof customerFlush === 'function') {
+    const res = await customerFlush();
+    if (res && !res.ok) showToast('⚠️ Check-In መላክ አልተቻለም — ኢንተርኔት ያረጋግጡ');
+    else showToast('⏳ Check-In ተልኳል — እየተረጋገጠ ነው...');
+  }
+}
+
+function staffVerifyTablePresence(orderId) {
+  if (typeof isAnyStaff !== 'function' || !isAnyStaff()) {
+    showToast('⚠️ ይህ ማረጋገጫ በአስተናጋጅ ወይም ካሸር ብቻ ይደረጋል');
+    return;
+  }
+  const o = sharedState.orders.find(x => x.id === orderId);
+  if (!o) return;
+  const guests = Math.max(Number(o.guestCount) || 2, LOYALTY.GROUP_MIN);
+  const by = (typeof getSelectedWaiterSelf === 'function' && getSelectedWaiterSelf())
+    || (curEmp && curEmp.id !== 'owner' ? curEmp.name : '')
+    || 'ካሸር / አስተናጋጅ';
+  o.presenceVerifiedCount = Math.max(Number(o.presenceVerifiedCount) || 0, guests);
+  o.presenceVerifiedBy = by;
+  markLocalOrderMutation(o, o.status === 'paid');
+  saveSharedState();
+  showToast(`✅ ጠረጴዛ #${o.table}: ${guests}ቱም ሰዎች በአካል መኖራቸው በ ${by} ተረጋግጧል!`);
+  if (typeof openCashierTableModal === 'function' && activeModalTableNum !== null && Number(activeModalTableNum) === Number(o.table)) {
+    openCashierTableModal(Number(o.table));
+  }
+  if (!document.getElementById('modal-group-verify')?.classList.contains('hidden') && window._gvOrderId === o.id) {
+    renderGroupVerifyModal(o.id, true);
+  }
+  if (typeof renderWaiterExisting === 'function') renderWaiterExisting();
+}
+
+function copyCheckinLink(orderId) {
+  const o = sharedState.orders.find(x => x.id === orderId);
+  if (!o) return;
+  const url = `${location.origin}${location.pathname}?table=${encodeURIComponent(o.table)}&checkin=${encodeURIComponent(o.id)}`;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url)
+      .then(() => showToast('🔗 የ Check-In Link ተቀድቷል! ለጓደኞችዎ (WhatsApp/Telegram) ይላኩ'))
+      .catch(() => showToast(url));
+  } else {
+    showToast(url);
+  }
+}
+
+async function startVerifiedGroupWheel(orderId) {
+  const o = sharedState.orders.find(x => x.id === (orderId || window._gvOrderId));
+  if (!o) return;
+  const st = getGroupDrawState(o);
+  if (!st || !st.canSpin) {
+    showToast('⚠️ መጀመሪያ የሁሉም ሰዎች ስልክ እና በአካል መገኘት መረጋገጥ አለበት');
+    renderGroupVerifyModal(o.id, true);
+    return;
+  }
+  closeGroupVerifyModal();
+  return triggerGroupDrawOnOrder(o, true);
+}
+
+async function triggerGroupDrawOnOrder(o, forceVerified) {
+  if (!o || o.status === 'paid') return;
+  const st = getGroupDrawState(o);
+  if (!st || !st.eligible) return;
   try { localStorage.setItem('darik_last_group_order', o.id); } catch (e) {}
-  if (o.drawTriggered) return;
+  if (!st.canSpin) {
+    if (forceVerified) showToast('⚠️ መጀመሪያ የሁሉም ሰዎች ስልክ እና በአካል መገኘት መረጋገጥ አለበት');
+    openGroupVerifyModal(o.id);
+    return;
+  }
+  if (o.drawTriggered) {
+    const dr = o.instantDraw;
+    if (dr) openWheel(o.id, dr.ts, dr.won || 0, dr.chances || 1);
+    return;
+  }
   o.drawTriggered = true;
   o.drawAllowed = true;
 
   const now = Date.now();
+  const tot = st.tot;
   const chances = tot >= LOYALTY.DOUBLE_CHANCE_TOTAL ? 2 : 1;
   let winsLeft = Math.max(1, Math.floor(tot / 1500));
-  const phones = [...new Set([o.phone, ...normalizeArray(o.phones), ...getCustPhones()].map(normPhone).filter(Boolean))];
+  const phones = st.phones;
   let primaryDraw = null;
 
   let hadCooldownOnly = false;
@@ -6388,7 +7546,7 @@ async function triggerGroupDrawOnOrder(o) {
     } catch (e) { console.warn('instant group draw fb err', e); }
   }
 
-  if (!primaryDraw && (!phones.length || !db)) {
+  if (!primaryDraw && !hadCooldownOnly) {
     let won = 0;
     for (let i = 0; i < chances; i++) if (winsLeft > 0 && Math.random() < LOYALTY.WIN_CHANCE) { won++; winsLeft--; }
     o.instantDraw = { ts: now, chances, won, claimed: won === 0 };
@@ -6396,9 +7554,10 @@ async function triggerGroupDrawOnOrder(o) {
     primaryDraw = { key: o.id, ts: now, won, chances };
   }
 
+  markLocalOrderMutation(o, false);
   saveSharedState();
   if (primaryDraw) {
-    setTimeout(() => openWheel(primaryDraw.key, primaryDraw.ts, primaryDraw.won, primaryDraw.chances), 360);
+    setTimeout(() => openWheel(primaryDraw.key, primaryDraw.ts, primaryDraw.won, primaryDraw.chances), 220);
   } else if (hadCooldownOnly) {
     showToast('🎡 የገቡት ስልኮች ዛሬ ዕድላቸውን ቀድመው ሞክረዋል (በ24 ሰዓት 1 ጊዜ ነው)');
   }
@@ -6417,7 +7576,7 @@ async function openWheelPage() {
   const activeOrd = getActiveTableOrder(customerTable) || (() => {
     try {
       const lastId = localStorage.getItem('darik_last_group_order');
-      return lastId ? sharedState.orders.find(x => x.id === lastId) : null;
+      return lastId ? sharedState.orders.find(x => x.id === lastId && x.status !== 'paid') : null;
     } catch (e) { return null; }
   })();
   if (activeOrd) {
@@ -6429,8 +7588,11 @@ async function openWheelPage() {
       let seenOrd = false;
       try { seenOrd = localStorage.getItem('darik_rev_' + activeOrd.id + dr.ts) === '1'; } catch (e) {}
       if (!seenOrd) return openWheel(activeOrd.id, dr.ts, dr.won || 0, dr.chances || 1);
-    } else if ((activeOrd.guestCount || splitCount || 1) >= LOYALTY.GROUP_MIN && calculateOrderTotals(activeOrd).combinedTotal > LOYALTY.DRAW_MIN_TOTAL && !activeOrd.drawTriggered) {
-      return triggerGroupDrawOnOrder(activeOrd);
+    }
+    const st = getGroupDrawState(activeOrd);
+    if (st && st.eligible && !activeOrd.drawTriggered) {
+      openGroupVerifyModal(activeOrd.id);
+      return;
     }
   }
   let seenPhone = false;
@@ -6443,7 +7605,7 @@ async function openWheelPage() {
   openWheel(p || (activeOrd ? activeOrd.id : '—'), 0, 0, 0);
   document.getElementById('wheel-btn').classList.add('hidden');
   wheelSet(seenPhone ? 'ዛሬ ዕድልዎን አስቀድመው ሞክረዋል። በ24 ሰዓት አንድ ጊዜ ነው።' : 'ለዕጣ ብቁ አይደሉም (ገና)');
-  document.getElementById('wheel-result').innerHTML = seenPhone ? '' : '<span class="text-sm font-bold text-emerald-700">ለመግባት፦ 2 እና ከዚያ በላይ ሰው ሆናችሁ ከ1000 ብር በላይ ትዕዛዝ እንደላካችሁ ወዲያውኑ ዕጣው ይከፈትላችኋል (ካሸር መጠበቅ አያስፈልግም)!</span>';
+  document.getElementById('wheel-result').innerHTML = seenPhone ? '' : '<span class="text-sm font-bold text-emerald-700">ለመግባት፦ 2+ ሰው ሆናችሁ ከ1000 ብር በላይ ስታዝዙ፣ ሁሉም ስልክ ሲመዘገብ እና በአካል መገኘታችሁ ሲረጋገጥ መጫወት ትችላላችሁ!</span>';
 }
 </script>
 <div id="modal-stock-op" class="hidden fixed inset-0 z-[90] bg-black/70 flex items-center justify-center p-4"><div class="bg-white rounded-3xl p-6 w-full max-w-sm">
@@ -6484,7 +7646,7 @@ function invAdd() { const n = document.getElementById('iv-name').value.trim(), u
 function exAdd() { const d = document.getElementById('ex-desc2').value.trim(), a = Number(document.getElementById('ex-amt2').value), src = document.getElementById('ex-src2').value; if (!d || !(a > 0)) return showToast('⚠️ ወጪውን እና ብሩን ይሙሉ'); requireEmployee(() => { db.ref('finance/' + dayKey() + '/expenses').push({ ts: Date.now(), desc: d, amt: a, by: curEmp.name, kind: 'other', src }); audit('expense', d + ' ' + a); document.getElementById('ex-desc2').value = ''; document.getElementById('ex-amt2').value = ''; showToast('✅ ወጪ ተመዝግቧል'); }); }
 function invDeduct(o) {
   if (!db || o.invDone) return; const need = {}; (o.items || []).forEach(i => { const r = invRecipes[i.id]; if (!r) return; const loc = i.cat === 'drink' ? 'bar' : 'kitchen'; Object.entries(r).forEach(([k, q]) => { const key = k + '|' + loc; need[key] = (need[key] || 0) + q * i.qty; }); });
-  const ks = Object.keys(need); if (!ks.length) return; o.invDone = true; saveSharedState();
+  const ks = Object.keys(need); if (!ks.length) return; o.invDone = true; markLocalOrderMutation(o, o.status === 'paid'); saveSharedState();
   ks.forEach(key => { const [k, loc] = key.split('|'); db.ref('inventory/items/' + k).transaction(x => { if (!x) return x; const q0 = itQty(x); x.store = q0.store; x.kitchen = q0.kitchen; x.bar = q0.bar; x[loc] = q0[loc] - need[key]; if ('qty' in x) x.qty = null; return x; }); db.ref('inventory/log').push({ ts: Date.now(), ing: k, delta: -need[key], loc, reason: 'ሽያጭ ' + o.id, by: o.paidBy || o.waiterName || (curEmp ? curEmp.name : '—') }); });
 }
 function renderStock() {
@@ -6529,7 +7691,7 @@ function availCard() {
 /* per-item deduction when the item is prepared (ready); remaining items at payment/delivery */
 function invDeductItems(o, pred) {
   if (!db) return; const need = {}, marked = []; (o.items || []).forEach(i => { if (i.invDone || !pred(i)) return; const mid = itemMid(i), r = mid && invRecipes[mid]; if (!r) return; marked.push(i); const loc = i.cat === 'drink' ? 'bar' : 'kitchen'; Object.entries(r).forEach(([k, q]) => { const key = k + '|' + loc; need[key] = (need[key] || 0) + q * (i.qty || 1); }); });
-  const ks = Object.keys(need); if (!ks.length) return; marked.forEach(i => { i.invDone = true; }); saveSharedState();
+  const ks = Object.keys(need); if (!ks.length) return; marked.forEach(i => { i.invDone = true; }); markLocalOrderMutation(o, o.status === 'paid'); saveSharedState();
   ks.forEach(key => { const [k, loc] = key.split('|'); db.ref('inventory/items/' + k).transaction(x => { if (!x) return x; const q0 = itQty(x); x.store = q0.store; x.kitchen = q0.kitchen; x.bar = q0.bar; x[loc] = q0[loc] - need[key]; if ('qty' in x) x.qty = null; return x; }); db.ref('inventory/log').push({ ts: Date.now(), ing: k, delta: -need[key], loc, reason: 'ሽያጭ ' + o.id, by: o.paidBy || o.waiterName || (curEmp ? curEmp.name : '—') }); });
 }
 invDeduct = function (o) { invDeductItems(o, () => true); };
@@ -6576,8 +7738,14 @@ setInterval(() => {
 /* ===== Ticket tracking (ready -> collected -> served) + customer/waiter gap fixes ===== */
 const STAGE_RANK = { new: 0, prep: 1, ready: 2 };
 function mergeOrders(remote, local) {
-  const R = normalizeArray(remote).map(o => ({ ...o, items: normalizeArray(o.items), pendingItems: normalizeArray(o.pendingItems) })), byId = new Map(R.map(o => [o.id, o])), out = [], now = Date.now();
-  (local || []).forEach(l => { const r = byId.get(l.id); if (!r) { out.push(l); return; } byId.delete(l.id); if (r.status === 'paid' && l.status !== 'paid') { out.push(r); return; }
+  const R = normalizeArray(remote).map(o => ({ ...o, items: normalizeArray(o.items), pendingItems: normalizeArray(o.pendingItems), phones: normalizeArray(o.phones), presenceCheckins: normalizeArray(o.presenceCheckins) })), byId = new Map(R.map(o => [o.id, o])), out = [], now = Date.now();
+  (local || []).forEach(l => {
+    if (!l || !l.id) return;
+    const r = byId.get(l.id);
+    if (!r) { out.push(l); return; }
+    byId.delete(l.id);
+    if (l.status === 'paid' && r.status !== 'paid') { out.push(l); return; }
+    if (r.status === 'paid' && l.status !== 'paid') { out.push(r); return; }
     const li = normalizeArray(l.items), have = new Set(li.map(i => i.uid));
     let addedFood = false, addedDrink = false;
     r.items.forEach(ri => {
@@ -6591,13 +7759,37 @@ function mergeOrders(remote, local) {
     const lp = normalizeArray(l.pendingItems), hp = new Set(lp.map(i => i.uid)); r.pendingItems.forEach(ri => { if (!hp.has(ri.uid) && !li.some(i => i.uid === ri.uid)) lp.push(ri); });
     Object.keys(r).forEach(k => { if (!(k in l)) l[k] = r[k]; });
     if (r.waiterName && !l.waiterName) l.waiterName = r.waiterName;
+    if (r.paidBy && !l.paidBy) l.paidBy = r.paidBy;
+    if (r.paidTs && !l.paidTs) l.paidTs = r.paidTs;
+    if (r.paidAt && !l.paidAt) l.paidAt = r.paidAt;
+    if (r.payments && !l.payments) l.payments = r.payments;
+    if (r.payMethod && !l.payMethod) l.payMethod = r.payMethod;
     if (r.createdBy && (!l.createdBy || l.createdBy === '—')) l.createdBy = r.createdBy;
+    l.guestCount = Math.max(Number(l.guestCount) || 1, Number(r.guestCount) || 1);
+    l.phones = getUniqueValidPhones([l.phone, ...normalizeArray(l.phones), r.phone, ...normalizeArray(r.phones)]);
+    if (!l.phone && l.phones.length) l.phone = l.phones[0];
+    const ckMap = new Map();
+    [...normalizeArray(l.presenceCheckins), ...normalizeArray(r.presenceCheckins)].forEach(c => {
+      if (c && (c.deviceId || c.phone)) ckMap.set(c.deviceId || c.phone, c);
+    });
+    l.presenceCheckins = Array.from(ckMap.values());
+    l.presenceVerifiedCount = Math.max(Number(l.presenceVerifiedCount) || 0, Number(r.presenceVerifiedCount) || 0);
+    if (!l.presenceVerifiedBy && r.presenceVerifiedBy) l.presenceVerifiedBy = r.presenceVerifiedBy;
+    if (r.lastCheckinFeedback && (!l.lastCheckinFeedback || (r.lastCheckinFeedback.ts || 0) > (l.lastCheckinFeedback.ts || 0))) {
+      l.lastCheckinFeedback = r.lastCheckinFeedback;
+    }
+    if (r.drawTriggered) { l.drawTriggered = true; l.drawAllowed = true; }
+    if (r.drawInviteDismissed) l.drawInviteDismissed = true;
+    if (r.instantDraw && !l.instantDraw) l.instantDraw = r.instantDraw;
+    if (r.loyaltyDone) l.loyaltyDone = true;
+    if (r.invDone) l.invDone = true;
     if (addedFood) l.seenKitchen = false;
     if (addedDrink) l.seenBarista = false;
     l.items = li; l.pendingItems = lp;
     l.total = li.reduce((s, x) => s + (Number(x.price) || 0) * (Number(x.qty) || 1), 0) + (Number(l.tip) || 0);
-    out.push(l); });
-  byId.forEach(r => { if (r.status !== 'paid' && r.createdTs && now - r.createdTs < 43200000) out.unshift(r); });
+    out.push(l);
+  });
+  byId.forEach(r => { if (r.status !== 'paid' && !_recentlyPaidIds.has(r.id) && r.createdTs && now - r.createdTs < 43200000) out.unshift(r); });
   return JSON.parse(JSON.stringify(out));
 }
 function readyList() { const r = []; sharedState.orders.forEach(o => { if (o.status === 'paid' || o.deliveryStatus) return; o.items.forEach(i => { if (i.ready && !i.served && i.cat !== 'service') r.push({ o, i }); }); }); return r; }
@@ -6616,7 +7808,23 @@ function wServe(oid, uid) { requireEmployee(() => { const [o, i] = wFind(oid, ui
 /* waiter sees what the table already has (customer QR items, pending add-ons) */
 function renderWaiterExisting() {
   const el = document.getElementById('w-existing'); if (!el) return; const t = parseInt(document.getElementById('w-table').value, 10), o = t ? getActiveTableOrder(t) : null;
-  setHtml(el, o ? `<div class="bg-[#fdf4df] rounded-2xl p-3 text-xs"><p class="font-extrabold text-amber-900">🪑 ጠረጴዛ #${t} ላይ አሁን ያለ ትዕዛዝ (አዲስ ዕቃ ይጨመርበታል)</p>${o.items.filter(i => i.cat !== 'service').map(i => `<p>${i.qty}× ${esc(i.am)} <span class="text-gray-500">— ${i.by ? '👤 ' + esc(i.by) : '📱 ደንበኛ'} ${i.served ? '✅' : i.collectedTs ? '🚶' : i.ready ? '🔔' : i.stage === 'prep' ? '👨‍🍳' : '⏳'}</span></p>`).join('')}${o.pendingItems.length ? `<p class="mt-1 font-bold text-red-700">⏳ ደንበኛ በስልክ ጨምሯል — ገና በካሸር ያልተረጋገጠ: ${o.pendingItems.map(i => i.qty + '× ' + esc(i.am)).join('፣ ')}</p>` : ''}</div>` : (t ? '<p class="text-[11px] text-emerald-700 font-bold">ጠረጴዛ #' + t + ' ክፍት ትዕዛዝ የለውም — አዲስ ይፈጠራል</p>' : ''));
+  if (!o) {
+    setHtml(el, t ? '<p class="text-[11px] text-emerald-700 font-bold">ጠረጴዛ #' + t + ' ክፍት ትዕዛዝ የለውም — አዲስ ይፈጠራል</p>' : '');
+    return;
+  }
+  const totals = calculateOrderTotals(o);
+  const guests = Number(o.guestCount) || 1;
+  const groupOk = guests >= LOYALTY.GROUP_MIN && totals.combinedTotal > LOYALTY.DRAW_MIN_TOTAL;
+  const staffOk = (Number(o.presenceVerifiedCount) || 0) >= guests;
+  const chkOk = normalizeArray(o.presenceCheckins).filter(c => c && c.codeOk).length;
+  const verifyHtml = groupOk
+    ? (staffOk
+      ? `<p class="mt-1.5 text-[11px] font-extrabold text-emerald-800">✅ የቡድን ዕጣ: ${guests}ቱም ሰዎች በአካል መኖራቸው በ ${esc(o.presenceVerifiedBy || 'ሰራተኛ')} ተረጋግጧል</p>`
+      : (chkOk >= guests
+        ? `<p class="mt-1.5 text-[11px] font-extrabold text-emerald-800">✅ የቡድን ዕጣ: ${guests}ቱም ሰዎች በስልክ Check-In አድርገዋል</p>`
+        : `<button type="button" onclick="staffVerifyTablePresence('${esc(o.id)}')" class="mt-2 w-full bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold py-1.5 px-3 rounded-xl text-[11px]">✅ ጠረጴዛ #${t}: ${guests}ቱም ሰዎች በአካል አሉ (አረጋግጥ)</button>`))
+    : '';
+  setHtml(el, `<div class="bg-[#fdf4df] rounded-2xl p-3 text-xs"><p class="font-extrabold text-amber-900">🪑 ጠረጴዛ #${t} ላይ አሁን ያለ ትዕዛዝ${o.waiterName ? ' • 🧑‍🍳 ' + esc(o.waiterName) : ''} (አዲስ ዕቃ ይጨመርበታል)</p>${o.items.filter(i => i.cat !== 'service').map(i => `<p>${i.qty}× ${esc(i.am)} <span class="text-gray-500">— ${i.by ? '👤 ' + esc(i.by) : '📱 ደንበኛ'} ${i.served ? '✅' : i.collectedTs ? '🚶' : i.ready ? '🔔' : i.stage === 'prep' ? '👨‍🍳' : '⏳'}</span></p>`).join('')}${o.pendingItems.length ? `<p class="mt-1 font-bold text-red-700">⏳ ደንበኛ በስልክ ጨምሯል — ገና በካሸር ያልተረጋገጠ: ${o.pendingItems.map(i => i.qty + '× ' + esc(i.am)).join('፣ ')}</p>` : ''}${verifyHtml}</div>`);
 }
 const _rw = renderWaiter; renderWaiter = function () { renderWaiterExisting(); _rw(); };
 const _ws = wSend; wSend = function () { const t = parseInt(document.getElementById('w-table').value, 10), o = t ? getActiveTableOrder(t) : null;
@@ -6709,6 +7917,13 @@ function syncSheetPhone(val) {
     try { localStorage.setItem('darik_phone', normPhone(val)); } catch (e) {}
   }
   syncCustomerBadges();
+  const sheetCountNote = document.getElementById('sheet-group-phones-count');
+  if (sheetCountNote && typeof getCustPhones === 'function') {
+    const validCnt = getCustPhones().length;
+    sheetCountNote.className = `text-[11px] font-bold ${validCnt >= splitCount ? 'text-emerald-700' : 'text-amber-800'}`;
+    sheetCountNote.textContent = `📱 የተመዘገቡ ትክክለኛ የተለያዩ ስልኮች: ${validCnt}/${splitCount}${validCnt < splitCount ? ' (ዕጣ ለመጫወት የሁሉም ስልክ ያስፈልጋል)' : ' ✅'}`;
+  }
+  if (typeof refreshDrawHint === 'function') refreshDrawHint();
 }
 
 function clearCustomerCart() {
@@ -6826,10 +8041,31 @@ renderHome();
 function drawHintHtml() {
   const tot = Object.keys(cart).reduce((a, id) => { const m = MENU_ITEMS.find(x => x.id === id); return a + (m ? (Number(m.price) || 0) * cart[id] : 0); }, 0), n = splitCount;
   const ok = n >= LOYALTY.GROUP_MIN && tot > LOYALTY.DRAW_MIN_TOTAL, ch = tot >= LOYALTY.DOUBLE_CHANCE_TOTAL ? 2 : 1;
-  return `👥 <b>${n} ሰው</b> <span class="font-normal text-emerald-700">(ብዛቱን ከላይ "የሰው ብዛት" ላይ ይቀይሩ)</span> • ` + (ok ? `<span class="text-emerald-700">🎟️ ለዕጣ ብቁ ናችሁ (${ch} ዕድል) — ትዕዛዝ እንደላኩ ወዲያው ዕጣው ይከፈታል!</span>` : n < LOYALTY.GROUP_MIN ? 'ለዕጣ ለመግባት "የሰው ብዛት" 2 ወይም ከዚያ በላይ ያድርጉ' : `ዕጣ ለመግባት ከ${LOYALTY.DRAW_MIN_TOTAL} ብር በላይ ማዘዝ ያስፈልጋል (አሁን ${tot} ETB)`);
+  const phCnt = typeof getCustPhones === 'function' ? getCustPhones().length : 0;
+  return `👥 <b>${n} ሰው</b> <span class="font-normal text-emerald-700">(ብዛቱን ከላይ "የሰው ብዛት" ላይ ይቀይሩ)</span> • ` + (ok
+    ? (phCnt >= n
+      ? `<span class="text-emerald-700">🎟️ ለዕጣ ብቁ ናችሁ (${ch} ዕድል) — ትዕዛዝ ከላኩ በኋላ መጫወት ይችላሉ!</span>`
+      : `<span class="text-amber-800">🎟️ ለዕጣ ብቁ ናችሁ — ለመጫወት የሁሉም ${n} ሰዎች ስልክ (${phCnt}/${n}) እና በአካል ማረጋገጫ ያስፈልጋል</span>`)
+    : n < LOYALTY.GROUP_MIN
+      ? 'ለዕጣ ለመግባት "የሰው ብዛት" 2 ወይም ከዚያ በላይ ያድርጉ'
+      : `ዕጣ ለመግባት ከ${LOYALTY.DRAW_MIN_TOTAL} ብር በላይ ማዘዝ ያስፈልጋል (አሁን ${tot} ETB)`);
 }
 const _csc = changeSplitCount;
-changeSplitCount = function (d) { const before = splitCount; _csc(d); renderPhoneInputs(); refreshDrawHint(); if (before < LOYALTY.GROUP_MIN && splitCount >= LOYALTY.GROUP_MIN) showToast('🎡 2+ ሰው ከ1000 ብር በላይ ሲያዝዙ ወዲያው የዕጣ ጨዋታ ይከፈታል!'); };
+changeSplitCount = function (d) {
+  const before = splitCount;
+  _csc(d);
+  renderPhoneInputs();
+  refreshDrawHint();
+  const activeOrd = typeof getActiveTableOrder === 'function' ? getActiveTableOrder(customerTable) : null;
+  if (activeOrd && activeOrd.status !== 'paid') {
+    activeOrd.guestCount = splitCount;
+    markLocalOrderMutation(activeOrd, false);
+    saveSharedState();
+  }
+  if (before < LOYALTY.GROUP_MIN && splitCount >= LOYALTY.GROUP_MIN) {
+    showToast('🎡 2+ ሰው ከ1000 ብር በላይ ሲያዝዙ ከፈለጉ የዕጣ ጨዋታ መጫወት ይችላሉ (የሁሉም ስልክ እና በአካል ማረጋገጫ ያስፈልጋል)!');
+  }
+};
 setInterval(() => { if (document.getElementById('phones-extra') && extraPhones.length !== Math.max(0, splitCount - 1)) renderPhoneInputs(); }, 1000);
 refreshDrawHint(); renderPhoneInputs();
 </script>
