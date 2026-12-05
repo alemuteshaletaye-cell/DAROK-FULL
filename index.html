@@ -27,7 +27,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Baloo+2:wght@800&family=Noto+Sans+Ethiopic:wght@400;500;600;700;800&family=Noto+Serif+Ethiopic:wght@600;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Poppins:wght@500;600;700&display=swap');
-    body {
+body {
       font-family: 'Plus Jakarta Sans', 'Noto Sans Ethiopic', sans-serif;
       background-color: #fbf7f0;
       color: #2a1b12;
@@ -763,10 +763,11 @@
       var lastVideoTime = 0;
       var lastProgressAt = 0;
       var watchdogTimer = null;
+      var hardCapTimer = null;
 
       function getEmbeddedBlobUrl() {
         if (embeddedBlobUrl) return embeddedBlobUrl;
-        if (!embeddedVideoB64 || embeddedVideoB64.indexOf('__DARIK_') === 0) return '';
+        if (typeof embeddedVideoB64 !== 'string' || !embeddedVideoB64 || embeddedVideoB64.indexOf('__DARIK_') === 0) return '';
         try {
           var bin = atob(embeddedVideoB64);
           var len = bin.length;
@@ -799,25 +800,37 @@
         }
       }
 
+      function isSplashVisible() {
+        var splashEl = document.getElementById('splash');
+        return !!(splashEl && splashEl.style.display !== 'none' && !splashEl.classList.contains('rv-out'));
+      }
+
       function startWatchdog(token) {
         stopWatchdog();
         lastProgressAt = Date.now();
         watchdogTimer = setInterval(function () {
-          if (token !== loadToken) { stopWatchdog(); return; }
-          var splashEl = document.getElementById('splash');
-          if (!splashEl || splashEl.style.display === 'none' || splashEl.classList.contains('rv-out')) {
-            stopWatchdog();
-            return;
-          }
-          if (!vid || vid.ended) return;
+          if (token !== loadToken || !isSplashVisible()) { stopWatchdog(); return; }
+          if (!vid) { stopWatchdog(); showFallbackLogo(); return; }
+          if (vid.ended) { stopWatchdog(); window.hideSplash(); return; }
           var now = Date.now();
           if (vid.currentTime > lastVideoTime + 0.01) {
             lastVideoTime = vid.currentTime;
             lastProgressAt = now;
             if (vid.currentTime > 0.04) markVideoReady();
+            if (vid.duration && isFinite(vid.duration) && vid.currentTime >= vid.duration - 0.12) {
+              stopWatchdog();
+              clearTimeout(window._splashTimer);
+              window._splashTimer = setTimeout(function () { window.hideSplash(); }, 300);
+            }
             return;
           }
-          if (now - lastProgressAt > 2200) {
+          if (now - lastProgressAt > 1400) {
+            // If playback already progressed past start and froze, finish cleanly instead of restarting from 0
+            if (lastVideoTime > 0.5) {
+              stopWatchdog();
+              window.hideSplash();
+              return;
+            }
             if (!usingEmbedded) {
               fallbackToEmbedded(token);
             } else {
@@ -825,7 +838,7 @@
               showFallbackLogo();
             }
           }
-        }, 350);
+        }, 250);
       }
 
       function syncSplashSoundIcon() {
@@ -852,13 +865,18 @@
         }
         if (fill) fill.style.width = '100%';
         clearTimeout(window._splashTimer);
-        window._splashTimer = setTimeout(function () { hideSplash(); }, 2500);
+        window._splashTimer = setTimeout(function () { window.hideSplash(); }, 1500);
       }
 
       function tryPlayVideo(withSound) {
         if (!vid) return;
-        vid.muted = !(withSound && !window.darikSoundMuted);
-        if (vid.muted) vid.defaultMuted = true;
+        var shouldMute = !(withSound && !window.darikSoundMuted);
+        vid.muted = shouldMute;
+        vid.defaultMuted = shouldMute;
+        if (shouldMute) vid.setAttribute('muted', '');
+        else vid.removeAttribute('muted');
+        vid.setAttribute('playsinline', '');
+        vid.setAttribute('webkit-playsinline', '');
         syncSplashSoundIcon();
         var p = vid.play();
         if (p && typeof p.catch === 'function') {
@@ -867,17 +885,31 @@
             if (!vid.muted) {
               vid.muted = true;
               vid.defaultMuted = true;
+              vid.setAttribute('muted', '');
               syncSplashSoundIcon();
-              vid.play().catch(function () {});
+              var p2 = vid.play();
+              if (p2 && typeof p2.catch === 'function') {
+                p2.catch(function (err2) {
+                  if (!err2 || err2.name !== 'AbortError') showFallbackLogo();
+                });
+              }
+              return;
             }
+            // Muted autoplay blocked (e.g. Low Power Mode / strict WebView): dismiss quickly via logo fallback
+            showFallbackLogo();
           });
         }
       }
 
       function playSourceUrl(url, isEmbedded, token) {
-        if (!vid || token !== loadToken) return;
+        if (!vid || token !== loadToken || !isSplashVisible()) return;
         usingEmbedded = !!isEmbedded;
         resetVideoReveal();
+        vid.muted = true;
+        vid.defaultMuted = true;
+        vid.setAttribute('muted', '');
+        vid.setAttribute('playsinline', '');
+        vid.setAttribute('webkit-playsinline', '');
         if (vid.getAttribute('src') !== url || vid.error || vid.networkState === 3) {
           vid.src = url;
           vid.load();
@@ -931,14 +963,14 @@
         }
         var idx = 0;
         function nextProbe() {
-          if (token !== loadToken) return;
+          if (token !== loadToken || !isSplashVisible()) return;
           if (idx >= videoSources.length) {
             fallbackToEmbedded(token);
             return;
           }
           var candidate = videoSources[idx++];
-          probeHeadUrl(candidate, 1100).then(function (ok) {
-            if (token !== loadToken) return;
+          probeHeadUrl(candidate, 550).then(function (ok) {
+            if (token !== loadToken || !isSplashVisible()) return;
             if (ok) playSourceUrl(candidate, false, token);
             else nextProbe();
           });
@@ -947,6 +979,7 @@
       }
 
       function startSplashVideo(withSound) {
+        if (!isSplashVisible()) return;
         if (!vid) { showFallbackLogo(); return; }
         activePlaySound = !!withSound;
         loadToken += 1;
@@ -967,7 +1000,7 @@
           resetVideoReveal();
           resolveAndPlayVideo(myToken);
         }
-        window._splashTimer = setTimeout(function () { hideSplash(); }, 13500);
+        window._splashTimer = setTimeout(function () { window.hideSplash(); }, 11500);
       }
 
       if (vid) {
@@ -976,8 +1009,7 @@
           if (vid.currentTime > 0.04) markVideoReady();
         });
         vid.addEventListener('canplay', function () {
-          var splashEl = document.getElementById('splash');
-          if (splashEl && splashEl.style.display !== 'none' && !splashEl.classList.contains('rv-out') && vid.paused && !vid.ended) {
+          if (isSplashVisible() && vid.paused && !vid.ended) {
             tryPlayVideo(activePlaySound);
           }
         });
@@ -995,11 +1027,10 @@
           stopWatchdog();
           if (fill) fill.style.width = '100%';
           clearTimeout(window._splashTimer);
-          window._splashTimer = setTimeout(function () { hideSplash(); }, 750);
+          window._splashTimer = setTimeout(function () { window.hideSplash(); }, 350);
         });
         vid.addEventListener('error', function () {
-          var splashEl = document.getElementById('splash');
-          if (!splashEl || splashEl.style.display === 'none' || splashEl.classList.contains('rv-out')) return;
+          if (!isSplashVisible()) return;
           fallbackToEmbedded(loadToken);
         });
       }
@@ -1009,25 +1040,66 @@
         var stage = document.getElementById('splash-lion-stage');
         if (!el || !stage) return;
         clearTimeout(window._splashTimer);
+        clearTimeout(hardCapTimer);
         stopWatchdog();
         resetVideoReveal();
         el.style.display = 'flex';
+        el.style.opacity = '';
+        el.style.pointerEvents = '';
         el.classList.remove('rv-out', 'is-playing');
         stage.classList.remove('is-playing');
         void el.offsetWidth;
         el.classList.add('is-playing');
         stage.classList.add('is-playing');
+        hardCapTimer = setTimeout(function () { window.hideSplash(); }, 12000);
         startSplashVideo(true);
       };
 
+      window.hideSplash = function () {
+        var el = document.getElementById('splash'); if (!el) return;
+        loadToken += 1;
+        clearTimeout(window._splashTimer);
+        clearTimeout(hardCapTimer);
+        stopWatchdog();
+        if (vid) { try { vid.pause(); } catch (e) {} }
+        try { sessionStorage.setItem('rv_splash', '1'); } catch (e) {}
+        el.classList.add('rv-out');
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+        setTimeout(function () {
+          if (el.classList.contains('rv-out')) el.style.display = 'none';
+        }, 420);
+      };
+
+      var splashElRoot = document.getElementById('splash');
+      if (splashElRoot) {
+        var dismissFromUser = function (e) {
+          if (e && e.target && e.target.closest && e.target.closest('#splash-sound-btn')) return;
+          window.hideSplash();
+        };
+        splashElRoot.addEventListener('pointerdown', function (e) {
+          if (e && e.target && e.target.closest && e.target.closest('#splash-sound-btn')) return;
+          if (e.pointerType && e.pointerType !== 'mouse') dismissFromUser(e);
+        }, { passive: true });
+        splashElRoot.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') {
+            e.preventDefault();
+            window.hideSplash();
+          }
+        });
+      }
+
       function scheduleSplashStart() {
+        var started = false;
         var run = function () {
-          var splashEl = document.getElementById('splash');
-          if (!splashEl || splashEl.style.display === 'none' || splashEl.classList.contains('rv-out')) return;
-          requestAnimationFrame(function () { startSplashVideo(false); });
+          if (started) return;
+          started = true;
+          if (!isSplashVisible()) return;
+          startSplashVideo(false);
         };
         if (document.readyState === 'loading') {
           document.addEventListener('DOMContentLoaded', run, { once: true });
+          setTimeout(run, 1800);
         } else {
           run();
         }
@@ -1038,22 +1110,12 @@
       var seen = false; try { seen = sessionStorage.getItem('rv_splash') === '1'; } catch (e) {}
       var el = document.getElementById('splash');
       if (staff || seen) {
-        el.style.display = 'none';
+        if (el) el.style.display = 'none';
         if (vid) { try { vid.pause(); } catch (e) {} }
       } else {
+        hardCapTimer = setTimeout(function () { window.hideSplash(); }, 12000);
         scheduleSplashStart();
       }
-
-      window.hideSplash = function () {
-        var el = document.getElementById('splash'); if (!el) return;
-        loadToken += 1;
-        clearTimeout(window._splashTimer);
-        stopWatchdog();
-        if (vid) { try { vid.pause(); } catch (e) {} }
-        try { sessionStorage.setItem('rv_splash', '1'); } catch (e) {}
-        el.classList.add('rv-out');
-        setTimeout(function () { el.style.display = 'none'; }, 650);
-      };
     })();
   </script>
   <header class="brand-gradient text-white shadow-lg sticky top-0 z-40">
@@ -1567,7 +1629,6 @@
             <div class="flex items-center gap-1.5 shrink-0">
               <input id="w-new-waiter" type="text" placeholder="አዲስ አስተናጋጅ ስም..." class="w-36 rounded-xl px-2.5 py-1.5 text-xs font-bold" onkeydown="if(event.key==='Enter')quickAddWaiterFromPos()" />
               <button type="button" onclick="quickAddWaiterFromPos()" class="brand-gradient text-white text-xs font-extrabold px-3 py-1.5 rounded-xl whitespace-nowrap">+ ጨምር</button>
-              <span id="w-cafe-code-pill" class="hidden sm:inline-flex items-center gap-1 bg-[#fdf4df] text-amber-950 text-[11px] font-extrabold px-2.5 py-1.5 rounded-xl whitespace-nowrap"></span>
             </div>
           </div>
           <div class="flex gap-2 bg-white rounded-2xl p-2 shadow-sm"><input id="w-table" oninput="renderWaiter()" type="number" min="1" placeholder="ጠረጴዛ # (ባዶ = Takeaway)" class="w-48 rounded-xl px-3 py-2 text-sm font-bold"><input id="w-search" type="search" oninput="wQuery=this.value;renderWaiterList()" placeholder="🔎 ፈልግ…" class="flex-1 rounded-xl px-3 py-2 text-sm"></div>
@@ -1641,17 +1702,13 @@
               <p class="text-xs text-emerald-700">ጠረጴዛውን በመንካት ዝርዝር ሂሳብ ማየት፣ ተጨማሪ ትዕዛዝ ማጽደቅ እና ክፍያ መዝጋት ይችላሉ</p>
             </div>
             <div class="flex flex-wrap items-center gap-3 text-xs font-bold">
-              <div id="cashier-cafe-code-box" class="bg-[#fdf4df] text-amber-950 px-3 py-1.5 rounded-xl flex items-center gap-2 text-xs font-extrabold">
-                <span>🔐 የዛሬ የዕጣ Check-In ኮድ:</span>
-                <span id="cashier-cafe-code-val" class="font-mono text-sm text-emerald-950 tracking-wider">----</span>
-                <button type="button" onclick="rotateCafeCheckinCode()" class="bg-white hover:bg-[#ebdecb] text-emerald-950 px-2 py-0.5 rounded-lg text-[11px] font-extrabold shadow-sm">🔄 ቀይር</button>
-              </div>
               <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-emerald-500 inline-block"></span> ነጻ (Free)</span>
               <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-emerald-700 inline-block"></span> የተያዘ (Active)</span>
               <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-amber-500 inline-block"></span> ተጨማሪ ማረጋገጫ (Pending Add-on)</span>
             </div>
           </div>
 
+          <div id="cashier-presence-queue" class="hidden mb-4"></div>
           <div id="cashier-tables-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3.5"></div>
         </div>
 
@@ -2628,30 +2685,61 @@ function getDeviceId() {
   }
 }
 
-function getCafeCheckinCode() {
-  let code = String((sharedState && sharedState.checkinCode) || '').trim();
-  if (!/^\d{4}$/.test(code) || code === '0000') {
-    try {
-      const saved = String(localStorage.getItem('darik_checkin_code') || '').trim();
-      if (/^\d{4}$/.test(saved) && saved !== '0000') code = saved;
-    } catch (e) {}
-  }
-  if (!/^\d{4}$/.test(code) || code === '0000') {
-    code = String(Math.floor(1000 + Math.random() * 9000));
-  }
-  if (sharedState && sharedState.checkinCode !== code) sharedState.checkinCode = code;
-  try { localStorage.setItem('darik_checkin_code', code); } catch (e) {}
-  return code;
+const _localAckAlertIds = new Map();
+(function loadLocalAckAlerts() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('darik_ack_alerts_v1') || '{}');
+    const cutoff = Date.now() - 48 * 3600 * 1000;
+    Object.entries(raw || {}).forEach(([id, ts]) => {
+      const n = Number(ts) || 0;
+      if (id && n >= cutoff) _localAckAlertIds.set(id, n);
+    });
+  } catch (e) {}
+})();
+
+function saveLocalAckAlertsStorage() {
+  try {
+    const cutoff = Date.now() - 48 * 3600 * 1000;
+    const entries = [..._localAckAlertIds.entries()]
+      .filter(([, ts]) => ts >= cutoff)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 300);
+    _localAckAlertIds.clear();
+    const obj = {};
+    entries.forEach(([id, ts]) => { _localAckAlertIds.set(id, ts); obj[id] = ts; });
+    localStorage.setItem('darik_ack_alerts_v1', JSON.stringify(obj));
+  } catch (e) {}
 }
 
-function rotateCafeCheckinCode() {
-  const code = String(Math.floor(1000 + Math.random() * 9000));
-  sharedState.checkinCode = code;
-  try { localStorage.setItem('darik_checkin_code', code); } catch (e) {}
-  saveSharedState();
-  if (typeof renderCashierCafeCodeUi === 'function') renderCashierCafeCodeUi();
-  if (typeof renderWaiterBar === 'function') renderWaiterBar();
-  showToast(`🔐 አዲስ የዛሬ Check-In ኮድ: ${code}`);
+function recordLocalAckAlerts(ids) {
+  const now = Date.now();
+  let changed = false;
+  (ids || []).forEach(id => {
+    const k = String(id || '').trim();
+    if (k) { _localAckAlertIds.set(k, now); changed = true; }
+  });
+  if (changed) saveLocalAckAlertsStorage();
+}
+
+function isAlertLocallyAcked(a) {
+  const id = typeof a === 'string' ? a : (a && a.id);
+  return !!(id && _localAckAlertIds.has(String(id)));
+}
+
+function applyLocalAckGuards(alertsList) {
+  const memSeen = new Set();
+  (sharedState && Array.isArray(sharedState.alerts) ? sharedState.alerts : []).forEach(a => {
+    if (a && a.id && a.seen) memSeen.add(String(a.id));
+  });
+  return normalizeArray(alertsList).map(a => {
+    if (!a || !a.id) return a;
+    const id = String(a.id);
+    if (a.seen || memSeen.has(id) || _localAckAlertIds.has(id)) {
+      if (a.seen && !_localAckAlertIds.has(id)) _localAckAlertIds.set(id, Date.now());
+      return a.seen ? a : { ...a, seen: true };
+    }
+    return a;
+  });
 }
 
 function getUniqueValidPhones(list) {
@@ -2700,12 +2788,11 @@ function saveSharedState() {
     phones: normalizeArray(o.phones),
     presenceCheckins: normalizeArray(o.presenceCheckins)
   }));
-  const cleanAlerts = (sharedState.alerts || []).slice(0, 120);
+  const cleanAlerts = applyLocalAckGuards(sharedState.alerts).slice(0, 120);
   sharedState.alerts = cleanAlerts;
   const cleanHidden = sharedState.hiddenItemIds || [];
   const cleanWaiters = [...new Set(normalizeArray(sharedState.waiters).map(w => String(w || '').trim()).filter(Boolean))];
   sharedState.waiters = cleanWaiters;
-  const activeCode = isAnyStaff() ? getCafeCheckinCode() : String(sharedState.checkinCode || '');
 
   const payload = {
     orders: cleanOrders,
@@ -2719,7 +2806,6 @@ function saveSharedState() {
     extraPrices: sharedState.extraPrices || {},
     paymentAccounts: getPaymentAccounts(),
     waiters: cleanWaiters,
-    checkinCode: activeCode,
     lastUpdated: sharedState.lastUpdated
   };
 
@@ -2729,19 +2815,22 @@ function saveSharedState() {
       cleanOrders.forEach(o => { if (o && o.id) seenOrderIds.add(o.id); });
       cleanAlerts.forEach(a => { if (a && a.id) seenAlertIds.add(a.id); });
       const out = JSON.parse(JSON.stringify(isStaffUser(authUser)
-        ? { orders: payload.orders, alerts: payload.alerts, ratings: payload.ratings, hiddenItemIds: payload.hiddenItemIds, houseSpecial: payload.houseSpecial, itemImages: payload.itemImages, deliveryFee: payload.deliveryFee, extraPrices: payload.extraPrices, paymentAccounts: payload.paymentAccounts, waiters: payload.waiters, checkinCode: payload.checkinCode, lastUpdated: payload.lastUpdated }
-        : { orders: payload.orders, alerts: payload.alerts, ratings: payload.ratings, waiters: payload.waiters, checkinCode: payload.checkinCode, lastUpdated: payload.lastUpdated }));
+        ? { orders: payload.orders, alerts: payload.alerts, ratings: payload.ratings, hiddenItemIds: payload.hiddenItemIds, houseSpecial: payload.houseSpecial, itemImages: payload.itemImages, deliveryFee: payload.deliveryFee, extraPrices: payload.extraPrices, paymentAccounts: payload.paymentAccounts, waiters: payload.waiters, lastUpdated: payload.lastUpdated }
+        : { orders: payload.orders, alerts: payload.alerts, ratings: payload.ratings, waiters: payload.waiters, lastUpdated: payload.lastUpdated }));
 
       _staffTxChain = _staffTxChain.catch(() => {}).then(() => dbRef.transaction(cur => {
         cur = (cur && typeof cur === 'object') ? cur : {};
         const mergedOrders = typeof mergeOrders === 'function' ? mergeOrders(cur.orders, out.orders) : out.orders;
 
         const alertMap = new Map();
-        normalizeArray(cur.alerts).forEach(a => { if (a && a.id) alertMap.set(a.id, { ...a }); });
+        normalizeArray(cur.alerts).forEach(a => {
+          if (a && a.id) alertMap.set(a.id, { ...a, seen: !!(a.seen || isAlertLocallyAcked(a)) });
+        });
         normalizeArray(out.alerts).forEach(a => {
           if (!a || !a.id) return;
           const prev = alertMap.get(a.id);
-          alertMap.set(a.id, prev ? { ...prev, ...a, seen: !!(prev.seen || a.seen) } : { ...a });
+          const acked = !!(prev && prev.seen) || !!a.seen || isAlertLocallyAcked(a);
+          alertMap.set(a.id, prev ? { ...prev, ...a, seen: acked } : { ...a, seen: acked });
         });
         const mergedAlerts = Array.from(alertMap.values())
           .sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0))
@@ -2765,7 +2854,6 @@ function saveSharedState() {
           alerts: mergedAlerts,
           ratings: mergedRatings,
           waiters: mergedWaiters,
-          checkinCode: out.checkinCode || cur.checkinCode || activeCode,
           lastUpdated: Math.max(Number(cur.lastUpdated) || 0, Number(out.lastUpdated) || Date.now())
         };
 
@@ -2831,8 +2919,7 @@ function computeIncomingSignature(orders, alerts, hidden, ratings, data) {
       df: data.deliveryFee,
       ep: data.extraPrices || null,
       pa: data.paymentAccounts || null,
-      w: normalizeArray(data.waiters).join(','),
-      cc: data.checkinCode || ''
+      w: normalizeArray(data.waiters).join(',')
     });
   } catch (e) {
     return String(Date.now());
@@ -2873,7 +2960,7 @@ function handleIncomingState(data) {
     ? { ...o, status: 'paid', paidTs: o.paidTs || nowTs }
     : o);
 
-  const newAlerts = normalizeArray(data.alerts);
+  const newAlerts = applyLocalAckGuards(data.alerts);
   const newHidden = normalizeArray(data.hiddenItemIds);
   const newRatings = normalizeArray(data.ratings);
 
@@ -2909,7 +2996,7 @@ function handleIncomingState(data) {
       if (hasBrandNewOrder || hasNewAddon) {
         playChime('order');
       } else if (freshAlerts.length > 0) {
-        const topAlert = freshAlerts.find(a => !a.seen && !String(a.id || '').startsWith('neword_') && !String(a.id || '').startsWith('rdy_'));
+        const topAlert = freshAlerts.find(a => !a.seen && !isAlertLocallyAcked(a) && !String(a.id || '').startsWith('neword_') && !String(a.id || '').startsWith('rdy_'));
         if (topAlert) {
           playChime('alert');
           showToast(topAlert.text);
@@ -2931,10 +3018,6 @@ function handleIncomingState(data) {
     : { ...DEFAULT_PAYMENT_ACCOUNTS };
   if (data.waiters !== undefined) {
     sharedState.waiters = [...new Set([...normalizeArray(sharedState.waiters), ...normalizeArray(data.waiters)].map(w => String(w || '').trim()).filter(Boolean))];
-  }
-  if (data.checkinCode && /^\d{4}$/.test(String(data.checkinCode)) && String(data.checkinCode) !== '0000') {
-    sharedState.checkinCode = String(data.checkinCode);
-    try { localStorage.setItem('darik_checkin_code', sharedState.checkinCode); } catch (e) {}
   }
   applyExtraPrices();
 
@@ -3024,7 +3107,11 @@ function processIncoming(m) {
   if (!Array.isArray(S.orders)) S.orders = normalizeArray(S.orders);
   if (!Array.isArray(S.alerts)) S.alerts = normalizeArray(S.alerts);
   if (!Array.isArray(S.ratings)) S.ratings = normalizeArray(S.ratings);
-  if (m.type === 'alert') { if (!S.alerts.some(a => a.id === d.id)) S.alerts.unshift(d); }
+  if (m.type === 'alert') {
+    if (!S.alerts.some(a => a.id === d.id)) {
+      S.alerts.unshift(isAlertLocallyAcked(d) ? { ...d, seen: true } : d);
+    }
+  }
   else if (m.type === 'rating') { const i = S.ratings.findIndex(r => r.id === d.id); if (i >= 0) S.ratings[i] = d; else S.ratings.unshift(d); }
   else if (m.type === 'order') {
     d.items = normalizeArray(d.items); d.pendingItems = normalizeArray(d.pendingItems);
@@ -3074,29 +3161,8 @@ function processIncoming(m) {
       markLocalOrderMutation(o, false);
     }
   } else if (m.type === 'checkin') {
-    const o = S.orders.find(x => x.id === d.orderId && x.status !== 'paid') || getActiveTableOrder(d.table);
-    if (o) {
-      const phone = typeof normPhone === 'function' ? normPhone(d.phone) : String(d.phone || '').trim();
-      const devId = String(d.deviceId || '').trim();
-      const enteredCode = String(d.cafeCode || '').trim();
-      const expectedCode = getCafeCheckinCode();
-      o.presenceCheckins = normalizeArray(o.presenceCheckins);
-      const existingDev = o.presenceCheckins.find(c => c && c.deviceId === devId && c.codeOk);
-      if (!enteredCode || enteredCode !== expectedCode) {
-        o.lastCheckinFeedback = { deviceId: devId, ok: false, msg: '❌ የካፌው Check-In ኮድ ትክክል አይደለም! ከካሸር ወይም አስተናጋጅ ይጠይቁ።', ts: Date.now() };
-      } else if (!phone) {
-        o.lastCheckinFeedback = { deviceId: devId, ok: false, msg: '⚠️ ትክክለኛ ስልክ ቁጥር (09.../07...) ያስገቡ!', ts: Date.now() };
-      } else if (existingDev && existingDev.phone !== phone) {
-        o.lastCheckinFeedback = { deviceId: devId, ok: false, msg: '❌ አንድ ስልክ ለ1 ሰው ብቻ ነው Check-In ማድረግ የሚችለው — እያንዳንዱ ሰው በየራሱ ስልክ ያረጋግጥ!', ts: Date.now() };
-      } else {
-        o.phones = getUniqueValidPhones([...normalizeArray(o.phones), phone]);
-        if (!o.phone) o.phone = o.phones[0] || phone;
-        o.presenceCheckins = o.presenceCheckins.filter(c => c && c.deviceId !== devId && c.phone !== phone);
-        o.presenceCheckins.push({ phone, deviceId: devId, ts: d.ts || Date.now(), codeOk: true });
-        o.lastCheckinFeedback = { deviceId: devId, ok: true, msg: `✅ ${phone} በአካል መገኘቱ ተረጋግጧል!`, ts: Date.now() };
-      }
-      markLocalOrderMutation(o, false);
-    }
+    // Customer self-check-in disabled: only Cashier/Staff verifies table presence on their own page
+    return Promise.resolve({ ok: true });
   }
   return saveSharedState();
 }
@@ -3244,11 +3310,6 @@ function applyMirror(m, matchFn, cacheKey) {
     }
     sharedState.orders = [...keep, m];
     persistCustomerLocalOrders();
-    if (window._pendingCheckinOrderId && (window._pendingCheckinOrderId === m.id || Number(m.table) === Number(customerTable))) {
-      const targetId = m.id;
-      window._pendingCheckinOrderId = null;
-      setTimeout(() => { if (typeof openGroupVerifyModal === 'function') openGroupVerifyModal(targetId); }, 120);
-    }
     if (!document.getElementById('modal-group-verify')?.classList.contains('hidden') && window._gvOrderId === m.id && typeof renderGroupVerifyModal === 'function') {
       renderGroupVerifyModal(m.id);
     }
@@ -3373,24 +3434,6 @@ async function _doCustomerFlush() {
     }
   });
 
-  if (Array.isArray(window._pendingCheckins)) {
-    window._pendingCheckins.forEach(ck => {
-      if (!ck || !ck.cid) return;
-      const opKey = 'chk_' + ck.cid;
-      if (!outbox.checkins.has(ck.cid) && !inFlightOps.has(opKey)) {
-        ops.push({
-          opKey,
-          type: 'checkin',
-          data: ck,
-          commit: () => {
-            outbox.checkins.add(ck.cid);
-            window._pendingCheckins = (window._pendingCheckins || []).filter(x => x.cid !== ck.cid);
-          }
-        });
-      }
-    });
-  }
-
   let sent = 0, failed = 0, permDenied = false;
   for (const op of ops) {
     inFlightOps.add(op.opKey);
@@ -3426,7 +3469,7 @@ function initSyncListeners() {
     const local = JSON.parse(localStorage.getItem('darik_cafe_shared_v1'));
     if (local) {
       sharedState.orders = normalizeArray(local.orders);
-      sharedState.alerts = normalizeArray(local.alerts);
+      sharedState.alerts = applyLocalAckGuards(local.alerts);
       sharedState.hiddenItemIds = normalizeArray(local.hiddenItemIds);
       sharedState.ratings = normalizeArray(local.ratings);
       sharedState.itemImages = (local.itemImages && typeof local.itemImages === 'object') ? local.itemImages : {};
@@ -3434,9 +3477,6 @@ function initSyncListeners() {
       if (local.deliveryFee !== undefined && local.deliveryFee !== null) sharedState.deliveryFee = Number(local.deliveryFee);
       sharedState.extraPrices = (local.extraPrices && typeof local.extraPrices === 'object') ? local.extraPrices : {};
       if (Array.isArray(local.waiters)) sharedState.waiters = normalizeArray(local.waiters);
-      if (local.checkinCode && /^\d{4}$/.test(String(local.checkinCode)) && String(local.checkinCode) !== '0000') {
-        sharedState.checkinCode = String(local.checkinCode);
-      }
       applyExtraPrices();
       if (local.houseSpecial) sharedState.houseSpecial = { ...DEFAULT_HOUSE_SPECIAL, ...local.houseSpecial };
     }
@@ -3698,8 +3738,6 @@ function initRouting() {
   const params = new URLSearchParams(window.location.search);
   const role = params.get('role');
   const tableParam = parseInt(params.get('table'), 10);
-  const checkinParam = (params.get('checkin') || '').trim();
-  if (checkinParam) window._pendingCheckinOrderId = checkinParam;
 
   const tableInput = document.getElementById('customer-table-input');
   if (!isNaN(tableParam) && tableParam >= 1 && tableParam <= 50) {
@@ -4937,7 +4975,7 @@ function markItemReady(orderId, itemUid, station) {
     item.ready = true;
     const stationName = station === 'kitchen' ? 'ኪችን' : 'ባሬስታ';
     sharedState.alerts.unshift({
-      id: `rdy_${Date.now()}`,
+      id: `rdy_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       channel: station,
       text: `✅ ${order.table === 'Takeaway' ? '🛍️ Takeaway' : 'ጠረጴዛ #' + order.table}: ${item.qty}x ${item.am} (${stationName}) ተዘጋጅቷል!`,
       seen: false,
@@ -5125,12 +5163,7 @@ function renderWalkinWaiterSelect() {
   sel.onchange = () => { try { localStorage.setItem('darik_walkin_waiter', sel.value); } catch (e) {} };
 }
 
-function renderCashierCafeCodeUi() {
-  const codeEl = document.getElementById('cashier-cafe-code-val');
-  if (codeEl && typeof isAnyStaff === 'function' && isAnyStaff()) {
-    codeEl.textContent = getCafeCheckinCode();
-  }
-}
+function renderCashierCafeCodeUi() {}
 
 function submitWalkinOrder() {
   const entries = Object.entries(walkinCart);
@@ -5272,7 +5305,6 @@ function renderCashierView() {
   }
 
   applyCashierSubTabDom(currentCashierSubTab);
-  renderCashierCafeCodeUi();
   renderWalkinWaiterSelect();
 
   if (currentCashierSubTab === 'menu') {
@@ -5351,10 +5383,57 @@ function renderCashierView() {
   renderAlertColumn('kitchen', kitchenAlerts);
   renderAlertColumn('barista', baristaAlerts);
 
+  const presenceQueueEl = document.getElementById('cashier-presence-queue');
+  if (presenceQueueEl) {
+    const waitingOrders = activeOrders.filter(o => {
+      if (!o || o.table === '🛵 Delivery') return false;
+      const g = Number(o.guestCount) || 1;
+      const tot = calculateOrderTotals(o).combinedTotal;
+      return g >= LOYALTY.GROUP_MIN && tot > LOYALTY.DRAW_MIN_TOTAL && (Number(o.presenceVerifiedCount) || 0) < g;
+    });
+    if (!waitingOrders.length) {
+      presenceQueueEl.classList.add('hidden');
+      setHtml(presenceQueueEl, '');
+    } else {
+      presenceQueueEl.classList.remove('hidden');
+      setHtml(presenceQueueEl, `
+        <div class="bg-[#fdf4df] ring-1 ring-amber-400/70 rounded-2xl p-3.5 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="text-xs sm:text-sm font-extrabold text-amber-950">🎡 የቡድን ዕጣ በአካል መገኘት ማረጋገጫ የሚጠብቁ (${waitingOrders.length})</p>
+            <span class="text-[11px] font-bold text-amber-900">ደንበኞቹ ጠረጴዛው ላይ በአካል መኖራቸውን ካረጋገጡ በኋላ ይንኩ</span>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            ${waitingOrders.map(o => {
+              const g = Number(o.guestCount) || 2;
+              const tot = calculateOrderTotals(o).combinedTotal;
+              const phones = getUniqueValidPhones([o.phone, ...normalizeArray(o.phones)]);
+              const loc = o.table === 'Takeaway' ? '🛍️ Takeaway' : `🪑 ጠረጴዛ #${escHtml(o.table)}`;
+              return `
+                <div class="bg-white rounded-xl p-3 flex flex-col gap-2 shadow-sm">
+                  <div class="flex items-center justify-between gap-2 text-xs">
+                    <span class="font-extrabold text-emerald-950">${loc} • ${g} ሰው • ${tot} ETB</span>
+                    <span class="font-bold px-2 py-0.5 rounded-md ${phones.length >= g ? 'bg-[#e9f6ef] text-emerald-900' : 'bg-amber-100 text-amber-950'}">📱 ስልክ ${Math.min(phones.length, g)}/${g}</span>
+                  </div>
+                  ${phones.length ? `<p class="text-[11px] text-emerald-800 font-semibold truncate">📱 ${phones.map(escHtml).join('፣ ')}</p>` : `<p class="text-[11px] text-amber-800">ገና ስልኮች አልገቡም</p>`}
+                  <button type="button" onclick="staffVerifyTablePresence('${esc(o.id)}')" class="w-full bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold py-2 px-3 rounded-xl text-xs shadow-sm">
+                    ✅ ${g}ቱም ሰዎች በጠረጴዛው ላይ በአካል አሉ (አረጋግጥ)
+                  </button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `);
+    }
+  }
+
   const tablesGrid = document.getElementById('cashier-tables-grid');
   setHtml(tablesGrid, CAFE_TABLES.map(t => {
     const order = getActiveTableOrder(t.id);
     const hasPendingAddon = order && order.pendingItems && order.pendingItems.length > 0;
+    const oGuests = order ? (Number(order.guestCount) || 1) : 1;
+    const oTot = order ? calculateOrderTotals(order).combinedTotal : 0;
+    const needsPresence = !!(order && oGuests >= LOYALTY.GROUP_MIN && oTot > LOYALTY.DRAW_MIN_TOTAL && (Number(order.presenceVerifiedCount) || 0) < oGuests);
 
     let cardStyle = 'bg-[#f4ecde] hover:bg-[#ebe0cd]';
     let statusBadge = `<span class="text-[11px] font-extrabold text-emerald-800 bg-white/90 px-2 py-0.5 rounded-md">ነጻ / Free</span>`;
@@ -5382,6 +5461,7 @@ function renderCashierView() {
           ${statusBadge}
         </div>
         <div class="text-xs opacity-90 my-1">${chairsVisual} <span class="font-bold">(${t.seats} ወንበር)</span></div>
+        ${needsPresence ? `<span class="inline-block mt-0.5 mb-1 text-[10px] font-extrabold bg-amber-300 text-amber-950 px-2 py-0.5 rounded-md w-fit">🎡 ${oGuests} ሰው ማረጋገጫ</span>` : ''}
         ${amountInfo}
       </div>
     `;
@@ -5456,13 +5536,21 @@ function renderAlertColumn(channelKey, list) {
 }
 
 function acknowledgeCashierAlert(id) {
-  const alt = sharedState.alerts.find(a => a.id === id);
-  if (alt) alt.seen = true;
+  const key = String(id || '').trim();
+  if (!key) return;
+  recordLocalAckAlerts([key]);
+  (sharedState.alerts || []).forEach(a => {
+    if (a && String(a.id) === key) a.seen = true;
+  });
+  _lastIncomingSig = '';
   saveSharedState();
 }
 
 function acknowledgeAllCashierAlerts() {
-  sharedState.alerts.forEach(a => a.seen = true);
+  const ids = (sharedState.alerts || []).map(a => a && a.id).filter(Boolean);
+  recordLocalAckAlerts(ids);
+  (sharedState.alerts || []).forEach(a => { if (a) a.seen = true; });
+  _lastIncomingSig = '';
   saveSharedState();
 }
 
@@ -5487,7 +5575,6 @@ function openCashierTableModal(tableNum) {
     const totals = calculateOrderTotals(order);
     const hasPending = order.pendingItems && order.pendingItems.length > 0;
     const guests = Number(order.guestCount) || 1;
-    const verifiedCheckins = normalizeArray(order.presenceCheckins).filter(c => c && c.codeOk);
     const staffConfirmed = (Number(order.presenceVerifiedCount) || 0) >= guests;
     const isGroupEligible = guests >= 2 && totals.combinedTotal > 1000;
     const phonesList = getUniqueValidPhones([order.phone, ...normalizeArray(order.phones)]);
@@ -5513,15 +5600,14 @@ function openCashierTableModal(tableNum) {
       <div class="bg-[#fdf4df] p-3.5 rounded-2xl space-y-2 text-xs">
         <div class="flex items-center justify-between gap-2">
           <span class="font-extrabold text-amber-950">🎡 የቡድን ዕጣ ማረጋገጫ (${guests} ሰው)</span>
-          <span class="font-bold text-emerald-900">📱 ስልክ ${phonesList.length}/${guests} • 🧍 ${Math.max(Number(order.presenceVerifiedCount) || 0, verifiedCheckins.length)}/${guests}</span>
+          <span class="font-bold text-emerald-900">📱 ስልክ ${Math.min(phonesList.length, guests)}/${guests} • 🧍 ${Math.min(Number(order.presenceVerifiedCount) || 0, guests)}/${guests}</span>
         </div>
+        ${phonesList.length ? `<p class="text-[11px] font-semibold text-emerald-900">📱 የተመዘገቡ ስልኮች: ${phonesList.map(escHtml).join('፣ ')}</p>` : ''}
         ${staffConfirmed
-          ? `<p class="font-extrabold text-emerald-800">✅ ${guests}ቱም ሰዎች በአካል መኖራቸው በ ${escHtml(order.presenceVerifiedBy || 'ሰራተኛ')} ተረጋግጧል!</p>`
-          : (verifiedCheckins.length >= guests
-            ? `<p class="font-extrabold text-emerald-800">✅ ${guests}ቱም ሰዎች በየስልካቸው Check-In አድርገዋል!</p>`
-            : `<button type="button" onclick="staffVerifyTablePresence('${order.id}')" class="w-full bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold py-2 px-3 rounded-xl text-xs shadow-sm">
-                ✅ ${guests}ቱም ሰዎች በጠረጴዛው ላይ በአካል አሉ (አረጋግጥ)
-              </button>`)}
+          ? `<p class="font-extrabold text-emerald-800">✅ ${guests}ቱም ሰዎች በአካል መኖራቸው በ ${escHtml(order.presenceVerifiedBy || 'ካሸር')} ተረጋግጧል!</p>`
+          : `<button type="button" onclick="staffVerifyTablePresence('${order.id}')" class="w-full bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold py-2 px-3 rounded-xl text-xs shadow-sm">
+              ✅ ${guests}ቱም ሰዎች በጠረጴዛው ላይ በአካል አሉ (አረጋግጥ)
+            </button>`}
       </div>
     ` : '';
 
@@ -6897,10 +6983,6 @@ function renderWaiterBar() {
         }).join('')
       : '<span class="text-xs font-bold text-amber-800">ስምዎን በቀኝ በኩል (+ ጨምር) ይጻፉ</span>';
   }
-  const codePill = document.getElementById('w-cafe-code-pill');
-  if (codePill && typeof isAnyStaff === 'function' && isAnyStaff() && typeof getCafeCheckinCode === 'function') {
-    codePill.textContent = '🔐 Check-In ኮድ: ' + getCafeCheckinCode();
-  }
 }
 function renderWaiter() {
   renderWaiterBar();
@@ -7077,7 +7159,7 @@ setInterval(() => { if (currentTab === 'live') renderLive(); }, 5000);
     <div class="bg-[#f5ede0] rounded-2xl p-3.5 text-left text-xs text-emerald-950 space-y-1.5">
       <p class="font-extrabold">🎮 መጫወት ከፈለጉ የሚያስፈልጉ 2 መስፈርቶች፦</p>
       <p id="draw-invite-req-phones">1️⃣ ለሁሉም ሰዎች የተለያዩ ስልክ ቁጥሮች መመዝገብ (ግዴታ)</p>
-      <p>2️⃣ ሁሉም ሰዎች በካፌው በአካል መኖራቸውን ማረጋገጥ (በየስልካቸው Check-In ወይም በአስተናጋጅ ማረጋገጫ)</p>
+      <p>2️⃣ ሁሉም ሰዎች ጠረጴዛው ላይ በአካል መኖራቸው በካሸሩ ሲረጋገጥ</p>
     </div>
     <div class="space-y-2 pt-1">
       <button type="button" onclick="acceptDrawInvite()" class="w-full brand-gradient hover:opacity-95 text-white font-extrabold py-3.5 px-4 rounded-xl text-sm shadow-lg">
@@ -7143,15 +7225,14 @@ function getGroupDrawState(o) {
   const guests = Math.max(Number(o.guestCount) || 1, Number(splitCount) || 1);
   const tot = calculateOrderTotals(o).combinedTotal;
   const phones = getUniqueValidPhones([o.phone, ...normalizeArray(o.phones), ...getCustPhones()]);
-  const verifiedCheckins = normalizeArray(o.presenceCheckins).filter(c => c && c.codeOk);
   const staffVerified = Number(o.presenceVerifiedCount) || 0;
-  const verifiedCount = Math.max(staffVerified, verifiedCheckins.length);
+  const verifiedCount = Math.min(staffVerified, guests);
   const totalOk = tot > LOYALTY.DRAW_MIN_TOTAL;
   const guestsOk = guests >= LOYALTY.GROUP_MIN;
   const phonesOk = phones.length >= guests;
-  const presenceOk = staffVerified >= guests || verifiedCheckins.length >= guests;
+  const presenceOk = staffVerified >= guests;
   return {
-    o, guests, tot, phones, verifiedCheckins, staffVerified, verifiedCount,
+    o, guests, tot, phones, staffVerified, verifiedCount,
     eligible: guestsOk && totalOk,
     guestsOk, totalOk, phonesOk, presenceOk,
     canSpin: guestsOk && totalOk && phonesOk && presenceOk
@@ -7268,12 +7349,6 @@ function renderGroupVerifyModal(orderId, force) {
   const metaEl = document.getElementById('gv-order-meta');
   if (metaEl) metaEl.textContent = `${o.table === 'Takeaway' ? '🛍️ Takeaway' : '🪑 ጠረጴዛ #' + o.table} • ${st.guests} ሰው • ${st.tot} ETB`;
 
-  const devId = getDeviceId();
-  const existingCheckinHere = st.verifiedCheckins.find(c => c.deviceId === devId);
-  const myPhoneGuess = existingCheckinHere ? existingCheckinHere.phone : (st.phones.find(p => !st.verifiedCheckins.some(c => c.phone === p)) || st.phones[0] || getCustPhone() || '');
-  const fb = o.lastCheckinFeedback && o.lastCheckinFeedback.deviceId === devId && (Date.now() - (o.lastCheckinFeedback.ts || 0) < 45000) ? o.lastCheckinFeedback : null;
-  const pendingHere = Array.isArray(window._pendingCheckins) && window._pendingCheckins.some(c => c.orderId === o.id);
-
   let phoneFieldsHtml = '';
   for (let i = 0; i < st.guests; i++) {
     phoneFieldsHtml += `<input id="gv-phone-${i}" type="tel" inputmode="numeric" placeholder="የሰው ${i + 1} ስልክ (09XXXXXXXX — ግዴታ)" value="${esc(st.phones[i] || '')}" class="w-full rounded-xl px-3 py-2 text-sm font-bold tabular-nums" />`;
@@ -7282,9 +7357,7 @@ function renderGroupVerifyModal(orderId, force) {
   const missingReasons = [];
   if (!st.totalOk) missingReasons.push(`ከ${LOYALTY.DRAW_MIN_TOTAL} ETB በላይ ትዕዛዝ ያስፈልጋል`);
   if (!st.phonesOk) missingReasons.push(`የ ${st.guests - st.phones.length} ሰው ስልክ ቁጥር ይቀራል`);
-  if (!st.presenceOk) missingReasons.push(`የ ${Math.max(0, st.guests - st.verifiedCount)} ሰው በአካል መገኘት ማረጋገጫ ይቀራል`);
-
-  const staffConfirmed = st.staffVerified >= st.guests;
+  if (!st.presenceOk) missingReasons.push(`ካሸር / አስተናጋጅ በራሱ ገጽ ላይ ${st.guests}ቱም ሰዎች በአካል መኖራቸውን እስኪያረጋግጥ ይጠበቃል`);
 
   body.innerHTML = `
     <div class="bg-[#f5ede0] rounded-2xl p-3.5 space-y-2.5">
@@ -7299,43 +7372,16 @@ function renderGroupVerifyModal(orderId, force) {
       </button>
     </div>
 
-    <div class="bg-[#fdf4df] rounded-2xl p-3.5 space-y-2.5">
+    <div class="bg-[#fdf4df] rounded-2xl p-3.5 space-y-2 text-xs">
       <div class="flex items-center justify-between gap-2">
-        <h4 class="font-extrabold text-amber-950 text-sm">2️⃣ የ ${st.guests}ቱም ሰዎች በአካል መገኘት ማረጋገጫ (Anti-Cheat)</h4>
+        <h4 class="font-extrabold text-amber-950 text-sm">2️⃣ የ ${st.guests}ቱም ሰዎች በአካል መገኘት ማረጋገጫ</h4>
         <span class="text-xs font-black px-2 py-0.5 rounded-lg ${st.presenceOk ? 'bg-emerald-700 text-white' : 'bg-amber-200 text-amber-950'}">${Math.min(st.verifiedCount, st.guests)}/${st.guests} ${st.presenceOk ? '✓' : ''}</span>
       </div>
-      <p class="text-[11px] text-amber-900">ያልመጣ ሰው ስልክ በማስገባት እንዳይጭበረበር ሁሉም ${st.guests} ሰዎች በአካል መኖራቸው በ<strong>Check-In</strong> ወይም በ<strong>አስተናጋጅ/ካሸር</strong> መረጋገጥ አለበት።</p>
-
-      ${staffConfirmed
-        ? `<div class="bg-[#e9f6ef] text-emerald-900 rounded-xl p-2.5 text-xs font-extrabold">✅ ${st.guests}ቱም ሰዎች በጠረጴዛው ላይ በአካል መኖራቸው በ ${esc(o.presenceVerifiedBy || 'ሰራተኛ')} ተረጋግጧል!</div>`
-        : `<div class="bg-white rounded-xl p-3 space-y-2">
-             <p class="text-xs font-extrabold text-emerald-950">📱 ዘዴ ሀ፡ እያንዳንዱ ሰው በየራሱ ስልክ Check-In ያድርግ</p>
-             <div class="flex flex-wrap gap-1.5">
-               ${st.verifiedCheckins.length
-                 ? st.verifiedCheckins.map(c => `<span class="text-[11px] font-extrabold bg-[#e9f6ef] text-emerald-900 px-2.5 py-1 rounded-lg">✅ ${esc(c.phone)}</span>`).join('')
-                 : '<span class="text-[11px] text-gray-500">ገና Check-In ያደረገ የለም (0/' + st.guests + ')</span>'}
-             </div>
-             ${existingCheckinHere
-               ? `<p class="text-xs font-extrabold text-emerald-800">✓ ይህ ስልክ በ ${esc(existingCheckinHere.phone)} Check-In አድርጓል። ቀሪዎቹ ጓደኞችዎ በየራሳቸው ስልክ እንዲገቡ ከታች Link ይላኩላቸው፦</p>`
-               : `<div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
-                    <input id="gv-checkin-phone" type="tel" inputmode="numeric" value="${esc(myPhoneGuess)}" placeholder="የእኔ ስልክ (09XXXXXXXX)" class="rounded-xl px-3 py-2 text-xs font-bold tabular-nums" />
-                    <input id="gv-cafe-code" type="tel" inputmode="numeric" maxlength="4" placeholder="የካፌው Check-In ኮድ (4 አሃዝ)" class="rounded-xl px-3 py-2 text-xs font-bold tabular-nums" />
-                  </div>
-                  <button type="button" onclick="submitGuestCheckin('${esc(o.id)}')" class="w-full bg-amber-600 hover:bg-amber-700 text-white font-extrabold py-2 rounded-xl text-xs">
-                    📍 እኔ እዚህ ነኝ (Check-In አድርግ)
-                  </button>`}
-             <button type="button" onclick="copyCheckinLink('${esc(o.id)}')" class="w-full bg-[#f5ede0] hover:bg-[#ebdecb] text-emerald-950 font-extrabold py-2 rounded-xl text-xs">
-               🔗 ለጓደኞች Check-In Link ቅዳ (Share)
-             </button>
-             ${pendingHere ? '<p class="text-[11px] font-bold text-amber-800">⏳ Check-In ኮዱ ከካሸሩ ጋር እየተረጋገጠ ነው...</p>' : ''}
-             ${fb ? `<p class="text-xs font-extrabold ${fb.ok ? 'text-emerald-800' : 'text-red-700'}">${esc(fb.msg)}</p>` : ''}
-           </div>
-           <div class="bg-white rounded-xl p-3 space-y-1.5">
-             <p class="text-xs font-extrabold text-emerald-950">🧑‍🍳 ዘዴ ለ፡ በአስተናጋጅ / ካሸር ማረጋገጥ</p>
-             <p class="text-[11px] text-emerald-800">ስልክ ለሌላቸው ወይም Link መክፈት ላልፈለጉ፦ አስተናጋጁ ወይም ካሸሩ ${st.guests}ቱም ሰዎች ጠረጴዛው ላይ መኖራቸውን በ1 ንክኪ ያረጋግጣል።</p>
-             ${typeof isAnyStaff === 'function' && isAnyStaff()
-               ? `<button type="button" onclick="staffVerifyTablePresence('${esc(o.id)}')" class="w-full bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold py-2 rounded-xl text-xs">✅ ${st.guests}ቱም ሰዎች በአካል አሉ (አረጋግጥ)</button>`
-               : ''}
+      ${st.presenceOk
+        ? `<div class="bg-[#e9f6ef] text-emerald-900 rounded-xl p-2.5 text-xs font-extrabold">✅ ${st.guests}ቱም ሰዎች በጠረጴዛው ላይ በአካል መኖራቸው በ ${esc(o.presenceVerifiedBy || 'ካሸር')} ተረጋግጧል!</div>`
+        : `<div class="bg-white rounded-xl p-3 space-y-1.5 text-amber-950">
+             <p class="font-extrabold">⏳ የካሸር ማረጋገጫ ይጠበቃል (0/${st.guests})</p>
+             <p class="text-[11px] text-amber-900 leading-relaxed">ያልመጣ ሰው ስልክ በማስገባት እንዳይጭበረበር የሁሉም ${st.guests} ሰዎች በጠረጴዛው ላይ በአካል መገኘት <strong>በካሸሩ ወይም በአስተናጋጁ የራሱ ገጽ ላይ ብቻ</strong> ይረጋገጣል። ካሸሩ እንዳረጋገጡልዎ የዕጣው ቁልፍ ወዲያው ይከፈታል።</p>
            </div>`}
     </div>
 
@@ -7386,64 +7432,9 @@ function saveGroupVerifyPhones(orderId) {
   renderGroupVerifyModal(o.id, true);
 }
 
-async function submitGuestCheckin(orderId) {
-  const o = sharedState.orders.find(x => x.id === (orderId || window._gvOrderId));
-  if (!o) return;
-  const phoneInp = document.getElementById('gv-checkin-phone');
-  const codeInp = document.getElementById('gv-cafe-code');
-  const phone = normPhone(phoneInp ? phoneInp.value : '');
-  const cafeCode = String(codeInp ? codeInp.value : '').trim();
-  if (!phone) { showToast('⚠️ ትክክለኛ ስልክ ቁጥር (09.../07...) ያስገቡ'); if (phoneInp) phoneInp.focus(); return; }
-  if (!/^\d{4}$/.test(cafeCode)) { showToast('⚠️ ከካሸር ወይም አስተናጋጅ ባለ 4 አሃዝ Check-In ኮድ ይጠይቁ'); if (codeInp) codeInp.focus(); return; }
-
-  const devId = getDeviceId();
-  o.presenceCheckins = normalizeArray(o.presenceCheckins);
-  const existingDev = o.presenceCheckins.find(c => c && c.deviceId === devId && c.codeOk);
-  if (existingDev && existingDev.phone !== phone) {
-    showToast('❌ አንድ ስልክ ለ1 ሰው ብቻ ነው Check-In ማድረግ የሚችለው!');
-    return;
-  }
-
-  if (!db || (typeof isAnyStaff === 'function' && isAnyStaff())) {
-    const expected = getCafeCheckinCode();
-    if (cafeCode !== expected) {
-      o.lastCheckinFeedback = { deviceId: devId, ok: false, msg: '❌ የካፌው Check-In ኮድ ትክክል አይደለም! ከካሸር ወይም አስተናጋጅ ይጠይቁ።', ts: Date.now() };
-      renderGroupVerifyModal(o.id, true);
-      return;
-    }
-    o.phones = getUniqueValidPhones([...normalizeArray(o.phones), phone]);
-    if (!o.phone) o.phone = o.phones[0] || phone;
-    o.presenceCheckins = o.presenceCheckins.filter(c => c && c.deviceId !== devId && c.phone !== phone);
-    o.presenceCheckins.push({ phone, deviceId: devId, ts: Date.now(), codeOk: true });
-    o.lastCheckinFeedback = { deviceId: devId, ok: true, msg: `✅ ${phone} በአካል መገኘቱ ተረጋግጧል!`, ts: Date.now() };
-    markLocalOrderMutation(o, false);
-    saveSharedState();
-    showToast(`✅ ${phone} Check-In ተረጋግጧል!`);
-    renderGroupVerifyModal(o.id, true);
-    return;
-  }
-
-  if (!Array.isArray(window._pendingCheckins)) window._pendingCheckins = [];
-  window._pendingCheckins.push({
-    cid: 'chk_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-    orderId: o.id,
-    table: o.table,
-    phone,
-    deviceId: devId,
-    cafeCode,
-    ts: Date.now()
-  });
-  renderGroupVerifyModal(o.id, true);
-  if (typeof customerFlush === 'function') {
-    const res = await customerFlush();
-    if (res && !res.ok) showToast('⚠️ Check-In መላክ አልተቻለም — ኢንተርኔት ያረጋግጡ');
-    else showToast('⏳ Check-In ተልኳል — እየተረጋገጠ ነው...');
-  }
-}
-
 function staffVerifyTablePresence(orderId) {
-  if (typeof isAnyStaff !== 'function' || !isAnyStaff()) {
-    showToast('⚠️ ይህ ማረጋገጫ በአስተናጋጅ ወይም ካሸር ብቻ ይደረጋል');
+  if (typeof isAnyStaff !== 'function' || !isAnyStaff() || currentTab === 'customer' || (document.body && document.body.dataset.role === 'customer')) {
+    showToast('⚠️ በአካል መገኘትን ማረጋገጥ የሚችለው ካሸር ወይም አስተናጋጅ በራሱ ገጽ ላይ ብቻ ነው');
     return;
   }
   const o = sharedState.orders.find(x => x.id === orderId);
@@ -7451,7 +7442,7 @@ function staffVerifyTablePresence(orderId) {
   const guests = Math.max(Number(o.guestCount) || 2, LOYALTY.GROUP_MIN);
   const by = (typeof getSelectedWaiterSelf === 'function' && getSelectedWaiterSelf())
     || (curEmp && curEmp.id !== 'owner' ? curEmp.name : '')
-    || 'ካሸር / አስተናጋጅ';
+    || 'ካሸር';
   o.presenceVerifiedCount = Math.max(Number(o.presenceVerifiedCount) || 0, guests);
   o.presenceVerifiedBy = by;
   markLocalOrderMutation(o, o.status === 'paid');
@@ -7460,23 +7451,7 @@ function staffVerifyTablePresence(orderId) {
   if (typeof openCashierTableModal === 'function' && activeModalTableNum !== null && Number(activeModalTableNum) === Number(o.table)) {
     openCashierTableModal(Number(o.table));
   }
-  if (!document.getElementById('modal-group-verify')?.classList.contains('hidden') && window._gvOrderId === o.id) {
-    renderGroupVerifyModal(o.id, true);
-  }
   if (typeof renderWaiterExisting === 'function') renderWaiterExisting();
-}
-
-function copyCheckinLink(orderId) {
-  const o = sharedState.orders.find(x => x.id === orderId);
-  if (!o) return;
-  const url = `${location.origin}${location.pathname}?table=${encodeURIComponent(o.table)}&checkin=${encodeURIComponent(o.id)}`;
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(url)
-      .then(() => showToast('🔗 የ Check-In Link ተቀድቷል! ለጓደኞችዎ (WhatsApp/Telegram) ይላኩ'))
-      .catch(() => showToast(url));
-  } else {
-    showToast(url);
-  }
 }
 
 async function startVerifiedGroupWheel(orderId) {
@@ -7816,13 +7791,10 @@ function renderWaiterExisting() {
   const guests = Number(o.guestCount) || 1;
   const groupOk = guests >= LOYALTY.GROUP_MIN && totals.combinedTotal > LOYALTY.DRAW_MIN_TOTAL;
   const staffOk = (Number(o.presenceVerifiedCount) || 0) >= guests;
-  const chkOk = normalizeArray(o.presenceCheckins).filter(c => c && c.codeOk).length;
   const verifyHtml = groupOk
     ? (staffOk
-      ? `<p class="mt-1.5 text-[11px] font-extrabold text-emerald-800">✅ የቡድን ዕጣ: ${guests}ቱም ሰዎች በአካል መኖራቸው በ ${esc(o.presenceVerifiedBy || 'ሰራተኛ')} ተረጋግጧል</p>`
-      : (chkOk >= guests
-        ? `<p class="mt-1.5 text-[11px] font-extrabold text-emerald-800">✅ የቡድን ዕጣ: ${guests}ቱም ሰዎች በስልክ Check-In አድርገዋል</p>`
-        : `<button type="button" onclick="staffVerifyTablePresence('${esc(o.id)}')" class="mt-2 w-full bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold py-1.5 px-3 rounded-xl text-[11px]">✅ ጠረጴዛ #${t}: ${guests}ቱም ሰዎች በአካል አሉ (አረጋግጥ)</button>`))
+      ? `<p class="mt-1.5 text-[11px] font-extrabold text-emerald-800">✅ የቡድን ዕጣ: ${guests}ቱም ሰዎች በአካል መኖራቸው በ ${esc(o.presenceVerifiedBy || 'ካሸር')} ተረጋግጧል</p>`
+      : `<button type="button" onclick="staffVerifyTablePresence('${esc(o.id)}')" class="mt-2 w-full bg-emerald-800 hover:bg-emerald-900 text-white font-extrabold py-1.5 px-3 rounded-xl text-[11px]">✅ ጠረጴዛ #${t}: ${guests}ቱም ሰዎች በአካል አሉ (አረጋግጥ)</button>`)
     : '';
   setHtml(el, `<div class="bg-[#fdf4df] rounded-2xl p-3 text-xs"><p class="font-extrabold text-amber-900">🪑 ጠረጴዛ #${t} ላይ አሁን ያለ ትዕዛዝ${o.waiterName ? ' • 🧑‍🍳 ' + esc(o.waiterName) : ''} (አዲስ ዕቃ ይጨመርበታል)</p>${o.items.filter(i => i.cat !== 'service').map(i => `<p>${i.qty}× ${esc(i.am)} <span class="text-gray-500">— ${i.by ? '👤 ' + esc(i.by) : '📱 ደንበኛ'} ${i.served ? '✅' : i.collectedTs ? '🚶' : i.ready ? '🔔' : i.stage === 'prep' ? '👨‍🍳' : '⏳'}</span></p>`).join('')}${o.pendingItems.length ? `<p class="mt-1 font-bold text-red-700">⏳ ደንበኛ በስልክ ጨምሯል — ገና በካሸር ያልተረጋገጠ: ${o.pendingItems.map(i => i.qty + '× ' + esc(i.am)).join('፣ ')}</p>` : ''}${verifyHtml}</div>`);
 }
