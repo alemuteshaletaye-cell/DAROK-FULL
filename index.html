@@ -1211,13 +1211,12 @@ body {
   <div id="modal-pin" class="hidden fixed inset-0 z-[70] bg-emerald-950 flex items-center justify-center p-4">
     <div class="bg-white rounded-3xl p-6 w-full max-w-xs text-center space-y-3 shadow-2xl">
       <p class="text-3xl">🔐</p>
-      <h3 id="pin-title" class="font-extrabold text-emerald-950">የሰራተኛ መግቢያ (PIN / Google)</h3>
+      <h3 id="pin-title" class="font-extrabold text-emerald-950">የሰራተኛ መግቢያ (Google)</h3>
       <p id="pin-hint" class="text-[11px] font-bold text-emerald-700"></p>
-      <input id="pin-code-input" type="password" inputmode="numeric" maxlength="8" placeholder="PIN (0000 / 1111 / 2222)" class="w-full text-center text-xl tracking-[.35em] rounded-xl py-2.5 bg-[#f7efe3] font-black" onkeydown="if(event.key==='Enter')submitStaffPin()" />
-      <button onclick="submitStaffPin()" class="w-full brand-gradient text-white font-extrabold py-2.5 rounded-xl shadow transition">🔓 በ PIN ግባ</button>
-      <p id="pin-error" class="hidden text-xs font-bold text-red-600">❌ PIN ትክክል አይደለም</p>
+      <input id="pin-code-input" type="hidden" />
+      <p id="pin-error" class="hidden text-xs font-bold text-red-600"></p>
       <div class="border-t pt-2.5 space-y-2">
-        <button onclick="googleSignIn()" class="w-full bg-[#f5ede0] hover:bg-[#ede1cf] text-emerald-950 font-extrabold py-2.5 rounded-xl transition text-xs">🔑 ወይም በ Google (Gmail) ግባ</button>
+        <button onclick="googleSignIn()" class="w-full bg-[#f5ede0] hover:bg-[#ede1cf] text-emerald-950 font-extrabold py-2.5 rounded-xl transition text-xs">🔑 በ Google (Gmail) ግባ</button>
         <button id="pin-cancel" onclick="cancelPin()" class="w-full text-xs font-bold text-gray-500 py-1">← ወደ ደንበኛ ሜኑ</button>
       </div>
     </div>
@@ -6521,24 +6520,15 @@ function pinHash(str) {
 }
 // ---- Staff Google sign-in + PIN unlock ----
 const STAFF_EMAILS = {
-  owner:   ['teshaletayealemu@gmail.com', 'rutiwakjiraruti@gmail.com'],
+  owner:   ['teshaletayealemu@gmail.com'],
   cashier: [],
   waiter:  [],
   kitchen: [],
   barista: []
 };
-function getActivePinStaffRole() {
-  try {
-    const raw = JSON.parse(localStorage.getItem('darik_staff_role_v1') || 'null');
-    if (raw && raw.role && Date.now() - (raw.ts || 0) < 43200000) return raw.role;
-  } catch (e) {}
-  return null;
-}
+function getActivePinStaffRole() { try { localStorage.removeItem('darik_staff_role_v1'); } catch (e) {} return null; } // PIN login disabled: Google (owner email) only
 function setActivePinStaffRole(role) {
-  try {
-    if (role) localStorage.setItem('darik_staff_role_v1', JSON.stringify({ role, ts: Date.now() }));
-    else localStorage.removeItem('darik_staff_role_v1');
-  } catch (e) {}
+  try { localStorage.removeItem('darik_staff_role_v1'); } catch (e) {}
 }
 
 let authUser = null, authResolve = null;
@@ -6590,7 +6580,7 @@ function showPin(tab) {
   const pinHints = { kitchen: '1111', barista: '2222', waiter: '3333', cashier: '0000', live: '0000', stock: '0000' };
   document.getElementById('pin-title').textContent = `${names[tab] || ''} — የሰራተኛ መግቢያ`;
   const hintEl = document.getElementById('pin-hint');
-  if (hintEl) hintEl.textContent = `ነባሪ PIN: ${pinHints[tab] || '0000'} (ካሸር 0000 ሁሉንም ይከፍታል)`;
+  if (hintEl) hintEl.textContent = 'በተፈቀደው Gmail ብቻ ይግቡ';
   const inp = document.getElementById('pin-code-input');
   if (inp) { inp.value = ''; setTimeout(() => inp.focus(), 60); }
   document.getElementById('pin-error').classList.add('hidden');
@@ -6598,6 +6588,8 @@ function showPin(tab) {
   document.getElementById('modal-pin').classList.remove('hidden');
 }
 async function submitStaffPin() {
+  if (true) { googleSignIn(); return; } // PIN login disabled
+
   const err = document.getElementById('pin-error');
   const inp = document.getElementById('pin-code-input');
   const pin = (inp ? inp.value : '').trim();
@@ -6634,7 +6626,7 @@ async function googleSignIn() {
   const err = document.getElementById('pin-error');
   try {
     await firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider());
-  } catch (e) { err.textContent = '❌ መግባት አልተሳካም (ወይም ከላይ PIN ይጠቀሙ): ' + (e.code || e.message); err.classList.remove('hidden'); return; }
+  } catch (e) { err.textContent = '❌ መግባት አልተሳካም: ' + (e.code || e.message); err.classList.remove('hidden'); return; }
   authUser = firebase.auth().currentUser;
   if (canAccess(pinTarget)) {
     err.classList.add('hidden');
@@ -6642,7 +6634,7 @@ async function googleSignIn() {
     if (typeof startSync === 'function') startSync(true);
     switchTab(pinTarget);
   } else {
-    err.textContent = `❌ ${authUser.email} ለዚህ ክፍል ፈቃድ የለውም (በ PIN መግባት ይችላሉ)`; err.classList.remove('hidden');
+    err.textContent = `❌ ${authUser.email} ለዚህ ክፍል ፈቃድ የለውም`; err.classList.remove('hidden');
     await firebase.auth().signOut();
   }
 }
