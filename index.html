@@ -1618,7 +1618,7 @@ body {
     </section>
 
     <!-- ==================== LIVE + STOCK ==================== -->
-    <section id="view-live" class="view-section hidden"><div id="live-body" class="space-y-4"></div></section>
+    <section id="view-live" class="view-section hidden"><div id="live-profit" class="space-y-4 mb-4"></div><div id="live-body" class="space-y-4"></div></section>
     <section id="view-stock" class="view-section hidden"><div id="stock-body" class="space-y-4"></div></section>
 
     <!-- ==================== WAITER POS ==================== -->
@@ -3026,6 +3026,11 @@ function computeIncomingSignature(orders, alerts, hidden, ratings, data) {
   }
 }
 
+let _renderTimer = null;
+function scheduleRender() { // many snapshots in a row -> one repaint (prevents UI freezing while orders arrive)
+  if (_renderTimer) return;
+  _renderTimer = setTimeout(() => { _renderTimer = null; try { renderAllViews(); } catch (e) { console.error(e); } }, 150);
+}
 function handleIncomingState(data) {
   if (!data) return;
   let newOrders = normalizeArray(data.orders).map(o => ({
@@ -3132,7 +3137,7 @@ function handleIncomingState(data) {
   if (currentTab === 'cashier' && typeof currentCashierSubTab !== 'undefined' && currentCashierSubTab === 'menu') {
     populateCashierSpecialForm();
   }
-  renderAllViews();
+  scheduleRender();
 
   const sp = sharedState.houseSpecial;
   if (!hasShownInitialSpecial && currentTab === 'customer' && sp.active && !isItemHidden(sp.itemId)) {
@@ -3271,6 +3276,7 @@ function applyServerStaffPayload(payload) {
   }
   if (payload.finance && typeof payload.finance === 'object') {
     const dk = typeof dayKey === 'function' ? dayKey() : '';
+    window._finAllServer = payload.finance;
     if (dk && payload.finance[dk]) {
       finState = payload.finance[dk];
       if (typeof renderFin === 'function') renderFin();
@@ -3471,6 +3477,8 @@ function startStaffSync() {
 }
 async function claimIncoming(ref, key) {
   let claimed = null;
+  const lr = window._lockedRole;
+  if (lr && lr !== 'cashier' && lr !== 'waiter') await new Promise(r => setTimeout(r, 4000 + Math.random() * 3000));
   try {
     const res = await ref.child(key).transaction(cur => { claimed = cur; return cur ? null : undefined; });
     if (res.committed && claimed) await processIncoming(claimed);
@@ -3544,6 +3552,7 @@ function processIncoming(m) {
 // ---- ሰራተኛ → ደንበኛ: ለእያንዳንዱ ጠረጴዛ/ዲሊቨሪ ትንሽ "መስታወት" ብቻ ----
 function publishMirrors() {
   if (!db || !emailRole(authUser)) return;
+  if (window._lockedRole === 'live' || window._lockedRole === 'stock') return; // read-only pages never write mirrors
   const upd = {}, live = new Set();
   const slim = i => ({ uid: i.uid, id: i.id, am: i.am, price: i.price, qty: i.qty, ready: !!i.ready, served: !!i.served, stage: i.stage || '', cat: i.cat });
   const activeOrders = (sharedState.orders || []).filter(o => o && o.status !== 'paid');
@@ -4218,6 +4227,7 @@ function initRouting() {
 
   const nav = document.getElementById('main-nav');
   const rolePill = document.getElementById('role-pill');
+  window._lockedRole = ['customer', 'kitchen', 'barista', 'waiter', 'cashier', 'live', 'stock'].includes(role) ? role : null;
 
   if (role === 'customer') {
     nav.classList.add('hidden');
@@ -4244,6 +4254,16 @@ function initRouting() {
     rolePill.classList.remove('hidden');
     rolePill.textContent = 'CASHIER POS • TABLET 3';
     switchTab('cashier');
+  } else if (role === 'live') {
+    nav.classList.add('hidden');
+    rolePill.classList.remove('hidden');
+    rolePill.textContent = 'ቀጥታ ክትትል • LIVE';
+    switchTab('live');
+  } else if (role === 'stock') {
+    nav.classList.add('hidden');
+    rolePill.classList.remove('hidden');
+    rolePill.textContent = 'ክምችት • STOCK';
+    switchTab('stock');
   } else {
     window._allowRoleUrlsBtn = true;
     populateRoleUrlsModal();
@@ -4257,7 +4277,10 @@ function populateRoleUrlsModal() {
     { label: '1. ደንበኛ (Customer Table 1)', url: `${base}?role=customer&table=1` },
     { label: '2. ኪችን (Kitchen Tablet 1)', url: `${base}?role=kitchen` },
     { label: '3. ባሬስታ (Barista Tablet 2)', url: `${base}?role=barista` },
-    { label: '4. ካሸር (Cashier POS Tablet 3)', url: `${base}?role=cashier` }
+    { label: '4. ካሸር (Cashier POS Tablet 3)', url: `${base}?role=cashier` },
+    { label: '5. አስተናጋጅ (Waiter POS)', url: `${base}?role=waiter` },
+    { label: '6. ቁጥጥር (Live Monitor)', url: `${base}?role=live` },
+    { label: '7. ክምችት (Stock)', url: `${base}?role=stock` }
   ];
   document.getElementById('role-urls-container').innerHTML = links.map(l => `
     <div class="p-3 bg-[#f5ede0] rounded-2xl flex items-center justify-between gap-2">
@@ -4270,7 +4293,13 @@ function populateRoleUrlsModal() {
   `).join('');
 }
 
+function refreshRoleUrlsBtn() {
+  const b = document.getElementById('btn-role-urls'); if (!b) return;
+  const show = !!window._allowRoleUrlsBtn && emailRole(authUser) === 'owner';
+  b.classList.toggle('hidden', !show); b.classList.toggle('inline-flex', show);
+}
 function switchTab(tabName) {
+  if (window._lockedRole && tabName !== window._lockedRole) tabName = window._lockedRole; // a role link never opens another page
   if (!canAccess(tabName)) { showPin(tabName); return; }
   document.getElementById('modal-pin').classList.add('hidden');
   currentTab = tabName;
@@ -4288,9 +4317,9 @@ function switchTab(tabName) {
   }
   const roleUrlsBtn = document.getElementById('btn-role-urls');
   if (roleUrlsBtn) {
-    const showRoleUrls = !!window._allowRoleUrlsBtn && tabName !== 'customer';
+    const showRoleUrls = !!window._allowRoleUrlsBtn && emailRole(authUser) === 'owner';
     roleUrlsBtn.classList.toggle('hidden', !showRoleUrls);
-    roleUrlsBtn.classList.toggle('sm:inline-flex', showRoleUrls);
+    roleUrlsBtn.classList.toggle('inline-flex', showRoleUrls);
   }
   updateSoundToggleUi();
   renderAllViews();
@@ -6551,6 +6580,7 @@ try {
     }
     window._firebaseAuthError = null;
     if (typeof updateSyncBadgeUi === 'function') updateSyncBadgeUi();
+    if (typeof refreshRoleUrlsBtn === 'function') refreshRoleUrlsBtn();
     authResolve();
     if (!window._serverSyncAvailable && typeof startSync === 'function' && typeof dbRef !== 'undefined' && dbRef) startSync();
     if (typeof renderAllViews === 'function' && document.readyState !== 'loading') { try { renderAllViews(); } catch (e) {} }
@@ -7804,6 +7834,67 @@ function renderLive() {
   ${card('🧑‍🤝‍🧑 ደንበኞች', `<p class="text-xs">ዛሬ የመጡ (ስልክ ያስገቡ): <b>${today}</b> • ጠቅላላ የተመዘገቡ: <b>${L.length}</b> • የጠፉ: <b>${lapsedList().length}</b></p><div class="text-xs mt-1 space-y-0.5">${top.map(v => `<p>⭐ ${esc(v.phone)} — ${money(v.spent || 0)} ETB • ${v.visits || 0} ጉብኝት</p>`).join('')}</div>`)}</div>
   ${card('🧾 የቅርብ ጊዜ እንቅስቃሴ (ምዝግብ)', `<div class="text-[11px] space-y-0.5 max-h-56 overflow-y-auto">${Object.values(auditLog).sort((a, b) => b.ts - a.ts).map(a => `<p><span class="text-gray-500">${new Date(a.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span> 👤 ${esc(a.emp)} — <b>${esc(a.action)}</b> ${esc(a.detail)}</p>`).join('') || '<p class="text-gray-500">ገና የለም</p>'}</div>`)}`;
   setHtml(el, _h);
+  if (typeof refreshProfit === 'function') refreshProfit();
+}
+
+/* ===== Profit / loss trend + product sales (live monitor) ===== */
+window._profitDays = 7; let _profitAt = 0, _profitBusy = false;
+async function loadFinanceRange(days) {
+  const from = dayKey(Date.now() - (days - 1) * 864e5);
+  if (window._serverSyncAvailable) { const all = window._finAllServer || {}, o = {}; Object.keys(all).forEach(k => { if (k >= from) o[k] = all[k]; }); return o; }
+  if (!db) return {};
+  try { const sn = await db.ref('finance').orderByKey().startAt(from).once('value'); return sn.val() || {}; } catch (e) { return {}; }
+}
+function setProfitDays(n) { window._profitDays = n; refreshProfit(true); }
+async function refreshProfit(force) {
+  const el = document.getElementById('live-profit'); if (!el || _profitBusy) return;
+  if (!force && Date.now() - _profitAt < 30000) return;
+  _profitBusy = true;
+  try {
+    const days = window._profitDays, st = new Date(); st.setHours(0, 0, 0, 0);
+    const cutoff = st.getTime() - (days - 1) * 864e5;
+    const [orders, fin] = await Promise.all([getOrdersSince(cutoff), loadFinanceRange(days)]);
+    const keys = []; for (let i = days - 1; i >= 0; i--) keys.push(dayKey(Date.now() - i * 864e5));
+    const D = {}; keys.forEach(k => D[k] = { sales: 0, exp: 0, buy: 0 });
+    const prod = {};
+    orders.filter(o => o && o.status === 'paid').forEach(o => {
+      const k = dayKey(o.paidTs || o.createdTs); if (!D[k]) return;
+      D[k].sales += Number(o.total) || 0;
+      normalizeArray(o.items).forEach(i => { if (!i || i.cat === 'service') return; const n = i.am || i.en || '—'; const r = prod[n] = prod[n] || { q: 0, rev: 0 }; r.q += Number(i.qty) || 1; r.rev += (Number(i.price) || 0) * (Number(i.qty) || 1); });
+    });
+    keys.forEach(k => Object.values((fin[k] || {}).expenses || {}).forEach(e => { const a = Number(e && e.amt) || 0; D[k].exp += a; if (e && e.kind === 'purchase') D[k].buy += a; }));
+    renderProfit(keys, D, prod);
+    _profitAt = Date.now();
+  } catch (e) { console.warn('profit', e); } finally { _profitBusy = false; }
+}
+function renderProfit(keys, D, prod) {
+  const el = document.getElementById('live-profit'); if (!el) return;
+  const rows = keys.map(k => ({ k, s: D[k].sales, e: D[k].exp, n: D[k].sales - D[k].exp }));
+  const S = rows.reduce((a, r) => a + r.s, 0), E = rows.reduce((a, r) => a + r.e, 0), N = S - E, B = keys.reduce((a, k) => a + D[k].buy, 0);
+  const days = window._profitDays, W = 640, H = 230, pl = 46, pr = 10, pt = 14, pb = 26;
+  const hi = Math.max(1, ...rows.map(r => Math.max(r.s, r.e))), lo = Math.min(0, ...rows.map(r => r.n));
+  const y = v => pt + (H - pt - pb) * (1 - (v - lo) / (hi - lo)), bw = (W - pl - pr) / rows.length;
+  const bars = rows.map((r, i) => { const x = pl + i * bw, w = Math.max(3, bw * 0.34), y0 = y(0);
+    return `<rect x="${x + bw * 0.12}" y="${Math.min(y(r.s), y0)}" width="${w}" height="${Math.abs(y0 - y(r.s))}" rx="2" fill="#047857"/><rect x="${x + bw * 0.12 + w + 2}" y="${Math.min(y(r.e), y0)}" width="${w}" height="${Math.abs(y0 - y(r.e))}" rx="2" fill="#d97706"/>${days <= 14 || i % 3 === 0 ? `<text x="${x + bw / 2}" y="${H - 8}" font-size="9" text-anchor="middle" fill="#6b7280">${r.k.slice(5)}</text>` : ''}`; }).join('');
+  const pts = rows.map((r, i) => `${(pl + i * bw + bw / 2).toFixed(1)},${y(r.n).toFixed(1)}`).join(' ');
+  const dots = rows.map((r, i) => `<circle cx="${(pl + i * bw + bw / 2).toFixed(1)}" cy="${y(r.n).toFixed(1)}" r="3.5" fill="${r.n < 0 ? '#dc2626' : '#1d4ed8'}"/>`).join('');
+  const grid = [0, .5, 1].map(f => { const v = lo + (hi - lo) * f; return `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" stroke="#e5e7eb"/><text x="${pl - 4}" y="${y(v) + 3}" font-size="9" text-anchor="end" fill="#6b7280">${Math.round(v).toLocaleString()}</text>`; }).join('');
+  const zero = lo < 0 ? `<line x1="${pl}" x2="${W - pr}" y1="${y(0)}" y2="${y(0)}" stroke="#9ca3af" stroke-dasharray="3 3"/>` : '';
+  const chart = `<div class="overflow-x-auto"><svg viewBox="0 0 ${W} ${H}" class="w-full min-w-[460px]" role="img" aria-label="የሽያጭ፣ ወጪ እና ትርፍ አዝማሚያ">${grid}${zero}${bars}<polyline points="${pts}" fill="none" stroke="#1d4ed8" stroke-width="2"/>${dots}</svg></div>
+    <div class="flex flex-wrap gap-3 text-[11px] font-bold mt-1"><span><span style="color:#047857">■</span> ሽያጭ</span><span><span style="color:#d97706">■</span> ወጪ</span><span><span style="color:#1d4ed8">●</span> የተጣራ ትርፍ (ቀይ ነጥብ = ኪሳራ)</span></div>`;
+  const list = Object.entries(prod).sort((a, b) => b[1].q - a[1].q), top = list.slice(0, 8), mx = Math.max(1, ...top.map(t => t[1].q));
+  const sold = new Set(Object.keys(prod)), unsold = MENU_ITEMS.filter(m => !sold.has(m.am)).slice(0, 8);
+  const topH = top.length ? top.map(([n, v]) => `<div class="text-xs"><div class="flex justify-between gap-2"><b class="truncate">${esc(n)}</b><span class="shrink-0">${v.q} ፍሬ • ${money(v.rev)} ETB</span></div><div class="h-2 rounded bg-[#f5ede0] mt-0.5"><div class="h-2 rounded" style="width:${Math.max(4, v.q / mx * 100)}%;background:#047857"></div></div></div>`).join('') : '<p class="text-xs text-gray-500">በዚህ ጊዜ የተሸጠ ምርት የለም</p>';
+  const today = rows[rows.length - 1], yest = rows[rows.length - 2];
+  const verdict = N >= 0 ? `✅ በዚህ ${days} ቀን <b>${money(N)} ETB ትርፍ</b>` : `⚠️ በዚህ ${days} ቀን <b>${money(-N)} ETB ኪሳራ</b> (ወጪ ከሽያጭ ይበልጣል)`;
+  const trend = yest ? (today.n >= yest.n ? '📈 ዛሬ ከትናንት የተሻለ' : '📉 ዛሬ ከትናንት ዝቅ ብሏል') : '';
+  const btn = n => `<button onclick="setProfitDays(${n})" class="px-3 py-1.5 rounded-lg text-xs font-extrabold ${days === n ? 'bg-emerald-700 text-white' : 'bg-[#f5ede0] text-emerald-900'}">${n} ቀን</button>`;
+  setHtml(el, `<div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm"><div class="flex flex-wrap items-center justify-between gap-2 mb-2.5"><h3 class="text-sm font-extrabold text-emerald-950">📊 የድርጅቱ ትርፍ / ኪሳራ አዝማሚያ</h3><div class="flex gap-1.5">${btn(7)}${btn(14)}${btn(30)}</div></div>
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">${kpi('ጠቅላላ ሽያጭ', money(S) + ' ETB')}${kpi('ጠቅላላ ወጪ', money(E) + ' ETB')}${kpi(N >= 0 ? 'የተጣራ ትርፍ' : 'ኪሳራ', money(N) + ' ETB', N < 0)}${kpi('ዛሬ (ሽያጭ − ወጪ)', money(today.n) + ' ETB', today.n < 0)}</div>
+    <p class="text-xs mb-2">${verdict} • የግዢ ወጪ ${money(B)} ETB ${trend ? '• ' + trend : ''}</p>${chart}
+    <p class="text-[10px] text-gray-500 mt-1">ትርፍ = ሽያጭ (የተከፈሉ ትዕዛዞች) − የተመዘገቡ ወጪዎች (ግዢ + ሌላ ወጪ)።</p></div>
+    <div class="grid lg:grid-cols-2 gap-4"><div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm"><h3 class="text-sm font-extrabold text-emerald-950 mb-2.5">🔥 በብዛት የሚሸጡ ምርቶች (${days} ቀን)</h3><div class="space-y-2">${topH}</div></div>
+    <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm"><h3 class="text-sm font-extrabold text-emerald-950 mb-2.5">🧊 ያልተሸጡ ምርቶች (${days} ቀን)</h3><p class="text-xs">${unsold.map(m => esc(m.am)).join('፣ ') || 'ሁሉም ምርቶች ተሸጠዋል'}</p></div></div>`);
 }
 /* inventory */
 function renderStock() {
@@ -7817,7 +7908,7 @@ function renderStock() {
   ${(() => { const r = invRecipes[sel] || {}, m = MENU_ITEMS.find(x => x.id === sel), c = Object.entries(r).reduce((a, [k, q]) => a + q * ((invItems[k] || {}).cost || 0), 0); return Object.keys(r).length && m ? `<p class="text-[11px] mt-2 text-emerald-800 font-bold">ወጪ ግምት: ${c.toFixed(1)} ETB • ዋጋ ${m.price} • ትርፍ ≈ ${(m.price - c).toFixed(1)} ETB</p>` : ''; })()}
   <button onclick="invSaveRecipe()" class="mt-2 brand-gradient text-white text-xs font-extrabold px-4 py-2 rounded-xl">💾 አዘገጃጀት አስቀምጥ</button>`)}
   ${card('🕘 የቅርብ ጊዜ የክምችት እንቅስቃሴ', `<div class="text-[11px] space-y-0.5 max-h-48 overflow-y-auto">${Object.values(invLog).sort((a, b) => b.ts - a.ts).map(l => `<p><span class="text-gray-500">${new Date(l.ts).toLocaleString([], { hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' })}</span> ${esc((invItems[l.ing] || {}).name || l.ing)} <b class="${l.delta < 0 ? 'text-red-600' : 'text-emerald-700'}">${l.delta > 0 ? '+' : ''}${Number(l.delta).toFixed(1)}</b> — ${esc(l.reason)} (${esc(l.by)})</p>`).join('') || '<p class="text-gray-500">ገና የለም</p>'}</div>`)}`;
-  { const ae = document.activeElement; if (window._forceStock || !(ae && el.contains(ae) && ae.matches('input,select'))) setHtml(el, _h); window._forceStock = false; }
+  { const ae = document.activeElement; if (window._forceStock || !(ae && el.contains(ae) && ae.matches('input,select'))) setHtml(el, _h); window._forceStock = false; stockFilter(); }
   const b = document.getElementById('badge-stock'); if (b) { b.textContent = low.length; b.classList.toggle('hidden', !low.length); }
 }
 function invAdd() { const n = document.getElementById('iv-name').value.trim(), u = document.getElementById('iv-unit').value.trim(); if (!n || !u) return showToast('⚠️ ስም እና መለኪያ ያስገቡ'); requireEmployee(() => { db.ref('inventory/items').push({ name: n, unit: u, qty: Number(document.getElementById('iv-qty').value) || 0, min: Number(document.getElementById('iv-min').value) || 0, cost: Number(document.getElementById('iv-cost').value) || 0 }); audit('stock_add', n); }); }
@@ -8414,16 +8505,21 @@ function invDeduct(o) {
     }
   });
 }
+function stockFilter() {
+  const q = String(window._stockQ || '').trim().toLowerCase(), lowOnly = !!window._stockLow; let shown = 0, total = 0;
+  document.querySelectorAll('#stock-body [data-sname]').forEach(r => { total++; const ok = (!q || r.dataset.sname.includes(q)) && (!lowOnly || r.dataset.low === '1'); r.style.display = ok ? '' : 'none'; if (ok) shown++; });
+  const c = document.getElementById('stock-search-count'); if (c) c.textContent = (q || lowOnly) ? `${shown} / ${total} ዕቃ ይታያል` : '';
+}
 function renderStock() {
   const el = document.getElementById('stock-body'); if (!el) return; const ent = Object.entries(invItems), low = lowStock(), val = ent.reduce((a, [, v]) => a + itTotal(v) * (Number(v.cost) || 0), 0), ex = Object.entries((finState || {}).expenses || {}), exT = ex.reduce((a, [, e]) => a + (Number(e.amt) || 0), 0);
   const sel = document.getElementById('rc-item') ? document.getElementById('rc-item').value : (MENU_ITEMS[0] || {}).id;
-  const row = ([id, v]) => { const q = itQty(v), lo = itTotal(v) <= (Number(v.min) || 0), u = esc(v.unit); return `<div class="${lo ? 'bg-red-50 ring-1 ring-red-200' : 'bg-[#f7efe3]'} rounded-2xl p-3 text-xs"><div class="flex justify-between items-center"><b class="text-sm">${esc(v.name)}</b><span>${lo ? '<b class="text-red-600">⚠️ አልቋል/ዝቅተኛ</b>' : ''} <button onclick="invDel('${id}')" class="text-red-600">🗑</button></span></div>
+  const row = ([id, v]) => { const q = itQty(v), lo = itTotal(v) <= (Number(v.min) || 0), u = esc(v.unit); return `<div data-sname="${esc(String(v.name || '')).toLowerCase()}" data-low="${lo ? 1 : 0}" class="${lo ? 'bg-red-50 ring-1 ring-red-200' : 'bg-[#f7efe3]'} rounded-2xl p-3 text-xs"><div class="flex justify-between items-center"><b class="text-sm">${esc(v.name)}</b><span>${lo ? '<b class="text-red-600">⚠️ አልቋል/ዝቅተኛ</b>' : ''} <button onclick="invDel('${id}')" class="text-red-600">🗑</button></span></div>
     <div class="grid grid-cols-3 gap-1.5 text-center my-2">${['store', 'kitchen', 'bar'].map(k => `<div class="bg-white/90 rounded-xl p-1.5"><p class="text-[10px] text-emerald-700">${LOC[k]}</p><b class="${q[k] < 0 ? 'text-red-600' : ''}">${q[k].toFixed(1)} ${u}</b></div>`).join('')}</div>
     <div class="flex flex-wrap gap-1.5 items-center"><button onclick="stockOp('buy','${id}')" class="bg-emerald-700 text-white font-bold px-2.5 py-1.5 rounded-lg">🛒 ግዢ</button><button onclick="stockOp('issue','${id}')" class="bg-[#fdf4df] font-bold px-2.5 py-1.5 rounded-lg">➡️ ወደ ኪችን/ባሬስታ</button><button onclick="stockOp('adj','${id}')" class="bg-white shadow-sm font-bold px-2.5 py-1.5 rounded-lg">✏️ ማስተካከያ</button><span class="text-gray-500 ml-auto">ዋጋ ≈ ${(Number(v.cost) || 0).toFixed(1)}/${u} • ዝቅተኛ ${v.min || 0}</span></div></div>`; };
   const _h = `<div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${kpi('ዕቃዎች', ent.length)}${kpi('ዝቅተኛ/አልቋል', low.length, low.length)}${kpi('የክምችት ዋጋ', money(val) + ' ETB')}${kpi('የዛሬ ወጪ (ግዢ+ሌላ)', money(exT) + ' ETB')}</div>
   <div class="bg-[#fdf4df] rounded-2xl p-3.5 text-[11px] text-amber-900 font-bold">መንገዱ፦ 🛒 ግዢ (ወደ መጋዘን፣ ወጪ ይመዘገባል) → ➡️ ወደ ኪችን/ባሬስታ ማውጣት → ሽያጭ ሲዘጋ በአዘገጃጀቱ መጠን ከኪችን/ባሬስታ ይቀንሳል።</div>
   ${availCard()}
-  ${card('📦 ዕቃዎች — በመጋዘን፣ ኪችን እና ባሬስታ', `<div class="space-y-2">${ent.map(row).join('') || '<p class="text-xs text-gray-500">ገና ዕቃ የለም — ከታች አዲስ ዕቃ ይጨምሩ፣ ከዚያ 🛒 ግዢ ይመዝግቡ</p>'}</div>
+  ${card('📦 ዕቃዎች — በመጋዘን፣ ኪችን እና ባሬስታ', `<div class="flex flex-wrap gap-1.5 mb-2"><input id="stock-search" type="search" value="${esc(window._stockQ || '')}" oninput="window._stockQ=this.value;stockFilter()" placeholder="🔍 ዕቃ ፈልግ (ስም ጻፍ)..." class="flex-1 min-w-[10rem] rounded-xl px-3 py-2 text-xs font-bold"><button onclick="window._stockLow=!window._stockLow;stockFilter();renderStock()" class="px-3 py-2 rounded-xl text-xs font-extrabold ${window._stockLow ? 'bg-red-600 text-white' : 'bg-[#f5ede0] text-emerald-900'}">⚠️ ያለቁ/ዝቅተኛ ብቻ</button></div><p id="stock-search-count" class="text-[11px] text-gray-500 mb-1"></p><div class="space-y-2">${ent.map(row).join('') || '<p class="text-xs text-gray-500">ገና ዕቃ የለም — ከታች አዲስ ዕቃ ይጨምሩ፣ ከዚያ 🛒 ግዢ ይመዝግቡ</p>'}</div>
   <p class="text-xs font-extrabold text-emerald-900 mt-3 mb-1">➕ አዲስ ዕቃ (ለምሳሌ ቡና፣ ወተት፣ እንቁላል)</p><div class="flex flex-wrap gap-1.5"><input id="iv-name" placeholder="ስም" class="flex-1 min-w-[8rem] rounded-xl px-2.5 py-2 text-xs"><input id="iv-unit" placeholder="መለኪያ (kg, L, pcs)" class="w-32 rounded-xl px-2.5 py-2 text-xs"><input id="iv-min" type="number" placeholder="ሲያንስ አስጠንቅቅ" class="w-32 rounded-xl px-2.5 py-2 text-xs"><button onclick="invAdd()" class="brand-gradient text-white text-xs font-extrabold px-4 rounded-xl">+ ጨምር</button></div>`)}
   ${card('💸 ወጪዎች ዛሬ (ግዢ እና ሌሎች)', `<div class="text-xs space-y-0.5 mb-2">${ex.map(([i, e]) => `<p>${e.kind === 'purchase' ? '🛒' : '💸'} ${esc(e.desc)} — <b>${money(e.amt)}</b> ETB <span class="text-gray-500">(${e.src === 'bank' ? '🏦' : '💵'} ${esc(e.by)})</span></p>`).join('') || '<p class="text-gray-500">ዛሬ ወጪ የለም</p>'}</div>
   <p class="text-xs font-extrabold text-emerald-900 mb-1">ሌላ ወጪ (ኪራይ፣ ደመወዝ፣ መብራት፣ ማጓጓዣ…)</p><div class="flex flex-wrap gap-1.5"><input id="ex-desc2" placeholder="ምን?" class="flex-1 min-w-[8rem] rounded-xl px-2.5 py-2 text-xs"><input id="ex-amt2" type="number" placeholder="ብር" class="w-24 rounded-xl px-2.5 py-2 text-xs"><select id="ex-src2" class="rounded-xl px-2.5 py-2 text-xs"><option value="cash">💵 ካሽ</option><option value="bank">🏦 ባንክ/ቴሌብር</option></select><button onclick="exAdd()" class="brand-gradient text-white text-xs font-extrabold px-4 rounded-xl">+ መዝግብ</button></div>`)}
@@ -8432,7 +8528,7 @@ function renderStock() {
   ${(() => { const r = invRecipes[sel] || {}, m = MENU_ITEMS.find(x => x.id === sel), c = Object.entries(r).reduce((a, [k, q]) => a + q * ((invItems[k] || {}).cost || 0), 0); return Object.keys(r).length && m ? `<p class="text-[11px] mt-2 text-emerald-800 font-bold">ወጪ ግምት: ${c.toFixed(1)} ETB • ዋጋ ${m.price} • ትርፍ ≈ ${(m.price - c).toFixed(1)} ETB</p>` : ''; })()}
   ${invEst[sel] ? '<p class="text-[11px] font-extrabold text-amber-800 bg-[#fdf4df] rounded-xl px-2.5 py-1.5 mb-1">⚠️ ይህ የተገመተ መጠን ነው — ከሼፍ ጋር አረጋግጠው አስተካክለው 💾 ያስቀምጡ</p>' : ''}<p class="text-[11px] text-gray-500 mt-1">ምግብ ሲሸጥ ከ🍳 ኪችን፣ መጠጥ ሲሸጥ ከ🍹 ባሬስታ ይቀነሳል።</p><button onclick="invSaveRecipe()" class="mt-2 brand-gradient text-white text-xs font-extrabold px-4 py-2 rounded-xl">💾 አስቀምጥ</button>`)}
   ${card('🕘 የቅርብ ጊዜ የክምችት እንቅስቃሴ', `<div class="text-[11px] space-y-0.5 max-h-48 overflow-y-auto">${Object.values(invLog).sort((a, b) => b.ts - a.ts).map(l => `<p><span class="text-gray-500">${new Date(l.ts).toLocaleString([], { hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' })}</span> ${esc((invItems[l.ing] || {}).name || l.ing)} ${l.loc ? '(' + (LOC[l.loc] || l.loc) + ')' : ''} <b class="${l.delta < 0 ? 'text-red-600' : 'text-emerald-700'}">${l.delta > 0 ? '+' : ''}${Number(l.delta).toFixed(1)}</b> — ${esc(l.reason)} (${esc(l.by)})</p>`).join('') || '<p class="text-gray-500">ገና የለም</p>'}</div>`)}`;
-  const ae = document.activeElement; if (window._forceStock || !(ae && el.contains(ae) && ae.matches('input,select'))) setHtml(el, _h); window._forceStock = false;
+  const ae = document.activeElement; if (window._forceStock || !(ae && el.contains(ae) && ae.matches('input,select'))) setHtml(el, _h); window._forceStock = false; stockFilter();
   const b = document.getElementById('badge-stock'); if (b) { b.textContent = low.length; b.classList.toggle('hidden', !low.length); }
 }
 </script>
