@@ -3419,8 +3419,9 @@ function stopSync() { syncOffs.forEach(f => { try { f(); } catch (e) {} }); sync
 function startSync(force) {
   if (!window._serverSyncAvailable && !dbRef) return;
   const mode = isAnyStaff() ? 'staff' : 'customer';
-  if (!force && syncMode === mode) return;
-  stopSync(); syncMode = mode; pubCache = {};
+  const key = mode + '|' + ((typeof emailRole === 'function' && emailRole(authUser)) || '');
+  if (!force && syncMode === mode && window._syncKey === key) return;
+  stopSync(); syncMode = mode; window._syncKey = key; pubCache = {};
   if (mode === 'staff') startStaffSync(); else startCustomerSync();
 }
 
@@ -3434,9 +3435,16 @@ function startStaffSync() {
     }, 5000);
     syncOffs.push(() => clearInterval(srvPoll));
   }
-  if (!dbRef || !emailRole(authUser)) return;
+  if (!dbRef) return;
+  if (!emailRole(authUser)) {
+    // Google sign-in not ready yet: keep checking, then start listening without needing a page refresh
+    const waitAuth = setInterval(() => { if (emailRole(authUser)) { clearInterval(waitAuth); startSync(true); } }, 1500);
+    syncOffs.push(() => clearInterval(waitAuth));
+    return;
+  }
   const cb = s => { if (!window._serverSyncAvailable && s.exists()) handleIncomingState(s.val()); };
-  dbRef.on('value', cb); syncOffs.push(() => dbRef.off('value', cb));
+  const vcb = e => { window._lastSyncErr = String((e && (e.code || e.message)) || e || 'listen error'); updateSyncBadgeUi(); console.warn('state listen', e); };
+  dbRef.on('value', cb, vcb); syncOffs.push(() => dbRef.off('value', cb));
   const inc = db.ref('incoming');
   const icb = snap => claimIncoming(inc, snap.key);
   inc.on('child_added', icb, e => console.warn('incoming listen', e)); syncOffs.push(() => inc.off('child_added', icb));
@@ -3445,11 +3453,22 @@ function startStaffSync() {
     inc.once('value').then(snap => {
       if (!snap.exists()) return;
       snap.forEach(c => { claimIncoming(inc, c.key); });
-    }).catch(() => {});
+    }).catch(e => console.warn('incoming sweep', e));
   };
+  // safety net: if a live listener ever silently stops, re-read the state every few seconds
+  const runPoll = () => {
+    if (!db || !emailRole(authUser) || window._serverSyncAvailable || document.visibilityState === 'hidden') return;
+    dbRef.once('value').then(s => { if (s.exists()) handleIncomingState(s.val()); }).catch(() => {});
+  };
+  const wake = () => { if (document.visibilityState === 'visible') { runSweep(); runPoll(); } };
+  document.addEventListener('visibilitychange', wake);
+  window.addEventListener('focus', wake);
+  window.addEventListener('online', wake);
+  syncOffs.push(() => { document.removeEventListener('visibilitychange', wake); window.removeEventListener('focus', wake); window.removeEventListener('online', wake); });
   setTimeout(runSweep, 120);
-  const sweep = setInterval(runSweep, 8000);
-  syncOffs.push(() => clearInterval(sweep));
+  const sweep = setInterval(runSweep, 3000);
+  const poll = setInterval(runPoll, 6000);
+  syncOffs.push(() => { clearInterval(sweep); clearInterval(poll); });
 }
 async function claimIncoming(ref, key) {
   let claimed = null;
@@ -3473,6 +3492,7 @@ function processIncoming(m) {
     d.items = normalizeArray(d.items); d.pendingItems = normalizeArray(d.pendingItems);
     d.phones = getUniqueValidPhones([d.phone, ...normalizeArray(d.phones)]);
     d.presenceCheckins = normalizeArray(d.presenceCheckins);
+    if (_recentlyPaidIds.has(d.id)) return Promise.resolve({ ok: true });
     if (S.orders.some(o => orderKey(o) === orderKey(d) || o.id === d.id)) {
       const existingById = S.orders.find(o => o.id === d.id);
       if (existingById) markLocalOrderMutation(existingById, existingById.status === 'paid');
