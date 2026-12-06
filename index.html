@@ -4931,7 +4931,9 @@ async function submitCustomerOrder() {
   if (!isAnyStaff() && (window._serverSyncAvailable || db) && syncRes && !syncRes.ok) {
     showToast(syncRes.authBlocked
       ? '⚠️ ትዕዛዙ ወደ ካሸር አልተላከም! (Firebase Anonymous Sign-in ዝግ ነው)'
-      : '⚠️ ትዕዛዙ ወደ ካሸር አልተላከም — እንደገና በመላክ ላይ ነን፣ ኢንተርኔት ያረጋግጡ');
+      : syncRes.permDenied
+        ? '⚠️ ትዕዛዙ ወደ ካሸር አልተላከም! (Firebase Rules ጽሁፍን ከልክሏል — permission denied)'
+        : '⚠️ ትዕዛዙ ወደ ካሸር አልተላከም — እንደገና በመላክ ላይ ነን፣ ኢንተርኔት ያረጋግጡ');
   } else {
     showToast(`ትዕዛዝዎ (${confirmedLoc}) ለኪችን፣ ባሬስታ እና ካሸር ተልኳል!`);
   }
@@ -5400,13 +5402,25 @@ function downloadStationWordReport(station) {
 function acknowledgeOrder(orderId, station) {
   const order = sharedState.orders.find(o => o.id === orderId);
   if (!order) return;
+  const wasSeen = station === 'kitchen' ? !!order.seenKitchen : !!order.seenBarista;
   if (station === 'kitchen') order.seenKitchen = true;
   if (station === 'barista') order.seenBarista = true;
+  if (!wasSeen) {
+    sharedState.alerts = normalizeArray(sharedState.alerts);
+    sharedState.alerts.unshift({
+      id: `seen_${station}_${order.id}_${Date.now()}`,
+      channel: station,
+      text: `👀 ${order.table === 'Takeaway' ? '🛍️ Takeaway' : 'ጠረጴዛ #' + order.table}: ${station === 'kitchen' ? 'ኪችን' : 'ባሬስታ'} ትዕዛዙን አይቶታል (እየተዘጋጀ ነው)`,
+      seen: false, ts: Date.now(), time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    });
+  }
   saveSharedState();
 }
 
 function acknowledgeAllStation(station) {
+  const cat = station === 'kitchen' ? 'food' : 'drink';
   sharedState.orders.forEach(o => {
+    if (!o || o.status === 'paid' || !normalizeArray(o.items).some(i => i.cat === cat)) return;
     if (station === 'kitchen') o.seenKitchen = true;
     if (station === 'barista') o.seenBarista = true;
   });
@@ -8533,8 +8547,12 @@ function mergeOrders(remote, local) {
     if (r.instantDraw && !l.instantDraw) l.instantDraw = r.instantDraw;
     if (r.loyaltyDone) l.loyaltyDone = true;
     if (r.invDone) l.invDone = true;
-    if (addedFood) l.seenKitchen = false;
-    if (addedDrink) l.seenBarista = false;
+    { // each station keeps its own "seen" flag; a stale write from one tablet must never undo the other's
+      const newFood = addedFood || li.some(i => i && i.cat === 'food' && !i.ready && !r.items.some(x => x.uid === i.uid));
+      const newDrink = addedDrink || li.some(i => i && i.cat === 'drink' && !i.ready && !r.items.some(x => x.uid === i.uid));
+      l.seenKitchen = newFood ? false : !!(l.seenKitchen || r.seenKitchen);
+      l.seenBarista = newDrink ? false : !!(l.seenBarista || r.seenBarista);
+    }
     l.items = li; l.pendingItems = lp;
     l.total = li.reduce((s, x) => s + (Number(x.price) || 0) * (Number(x.qty) || 1), 0) + (Number(l.tip) || 0);
     out.push(l);
