@@ -3572,7 +3572,7 @@ function processIncoming(m) {
 // ---- ሰራተኛ → ደንበኛ: ለእያንዳንዱ ጠረጴዛ/ዲሊቨሪ ትንሽ "መስታወት" ብቻ ----
 function publishMirrors() {
   if (!db || !emailRole(authUser)) return;
-  if (window._lockedRole === 'live' || window._lockedRole === 'stock') return; // read-only pages never write mirrors
+  if (window._lockedRole === 'live') return; // the read-only live page never writes mirrors
   const upd = {}, live = new Set();
   const slim = i => ({ uid: i.uid, id: i.id, am: i.am, price: i.price, qty: i.qty, ready: !!i.ready, served: !!i.served, stage: i.stage || '', cat: i.cat });
   const activeOrders = (sharedState.orders || []).filter(o => o && o.status !== 'paid');
@@ -7917,6 +7917,54 @@ function renderProfit(keys, D, prod) {
     <div class="grid lg:grid-cols-2 gap-4"><div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm"><h3 class="text-sm font-extrabold text-emerald-950 mb-2.5">🔥 በብዛት የሚሸጡ ምርቶች (${days} ቀን)</h3><div class="space-y-2">${topH}</div></div>
     <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm"><h3 class="text-sm font-extrabold text-emerald-950 mb-2.5">🧊 ያልተሸጡ ምርቶች (${days} ቀን)</h3><p class="text-xs">${unsold.map(m => esc(m.am)).join('፣ ') || 'ሁሉም ምርቶች ተሸጠዋል'}</p></div></div>`);
 }
+
+/* ===== Sample stock: fills every ingredient so no menu item shows as sold out ===== */
+const SAMPLE_SERV = 30; // servings of every product that kitchen/bar start with
+async function invSampleFill() {
+  if (!confirm('ሁሉም ዕቃዎች በናሙና መጠን ይሞላሉ እና ለኪችን፣ ባሬስታ እና መጋዘን ይከፋፈላሉ። ያለው ክምችት ከናሙናው ከበለጠ አይቀነስም። ይቀጥል?')) return;
+  requireEmployee(async () => {
+    try {
+      showToast('⏳ ክምችቱ በመሙላት ላይ ነው...');
+      await invSeedCore(invItems, invRecipes); // makes sure every ingredient and every recipe exists
+      let items = invItems, recipes = invRecipes;
+      if (!window._serverSyncAvailable && db) {
+        const [a, b] = await Promise.all([db.ref('inventory/items').once('value'), db.ref('inventory/recipes').once('value')]);
+        items = a.val() || {}; recipes = b.val() || {};
+      }
+      const need = {};
+      MENU_ITEMS.forEach(m => { const r = recipes[m.id]; if (!r) return; const loc = m.cat === 'drink' ? 'bar' : 'kitchen';
+        Object.entries(r).forEach(([k, q]) => { (need[k] = need[k] || { kitchen: 0, bar: 0 })[loc] += (Number(q) || 0) * SAMPLE_SERV; }); });
+      const nice = (v, u) => u === 'pcs' ? Math.ceil(v) : Math.ceil(v * 10) / 10;
+      const upd = {}; let n = 0;
+      Object.entries(items).forEach(([id, v]) => {
+        const nd = need[id] || { kitchen: 0, bar: 0 }, u = String(v.unit || '');
+        const k = nice(nd.kitchen, u), b = nice(nd.bar, u);
+        const st = Math.max((k || b) ? nice((nd.kitchen + nd.bar) * 0.5, u) : Math.max((Number(v.min) || 0) * 4, 20), nice((Number(v.min) || 0) * 2, u)); // total always stays above the warning level
+        const q0 = itQty(v), next = { store: Math.max(q0.store, st), kitchen: Math.max(q0.kitchen, k), bar: Math.max(q0.bar, b) };
+        if (next.store === q0.store && next.kitchen === q0.kitchen && next.bar === q0.bar) return;
+        n++;
+        if (window._serverSyncAvailable) { Object.assign(v, next); if ('qty' in v) v.qty = null; serverAux('inventory', { action: 'set_item', key: id, data: v }); }
+        else { upd['items/' + id + '/store'] = next.store; upd['items/' + id + '/kitchen'] = next.kitchen; upd['items/' + id + '/bar'] = next.bar; upd['items/' + id + '/qty'] = null; }
+      });
+      if (!window._serverSyncAvailable && db && n) await db.ref('inventory').update(upd);
+      if (!window._serverSyncAvailable) { // show the new numbers at once and re-publish what customers can order
+        Object.keys(upd).forEach(path => { const [, id, f] = path.split('/'); if (items[id] && f !== 'qty') items[id][f] = upd[path]; else if (items[id]) delete items[id].qty; });
+        invItems = items; invRecipes = recipes;
+      }
+      audit('stock_sample_fill', n + ' items');
+      const av = computeAvail(), still = Object.keys(av.sold).length;
+      window._avail = { sold: av.sold, few: av.few }; sharedState.avail = window._avail;
+      if (window._serverSyncAvailable) serverAux('avail', { action: 'set', data: window._avail });
+      else { try { delete pubCache.cfg; publishMirrors(); } catch (e) {} }
+      showToast(still ? `⚠️ ${still} ምርቶች አሁንም ያለቁ ናቸው` : (n ? `✅ ${n} ዕቃዎች ተሞልተዋል — ሁሉም ምርቶች ዝግጁ ናቸው` : '✅ ክምችቱ አስቀድሞ በቂ ነው'));
+      if (currentTab === 'stock') renderStock();
+    } catch (e) { console.warn(e); showToast('⚠️ መሙላት አልተሳካም'); }
+  });
+}
+function sampleFillCard() {
+  const ent = Object.entries(invItems || {});
+  return card('📦 ናሙና ክምችት (በአንድ ንክኪ)', `<p class="text-xs mb-2">ሁሉንም ጥሬ ዕቃዎች እና የሁሉም ምርት አዘገጃጀት ይሞላል፤ ለኪችን፣ ለባሬስታ እና ለመጋዘን ይከፋፍላል። በዚህም ከሜኑ ምንም ምርት "ያለቀ" አይባልም። (ለእያንዳንዱ ምርት ${SAMPLE_SERV} ሽያጭ የሚበቃ)</p><button onclick="invSampleFill()" class="brand-gradient text-white text-xs font-extrabold px-4 py-2.5 rounded-xl">📦 ሁሉንም ክምችት ሙላ</button><p class="text-[11px] text-gray-500 mt-1.5">ይህ እውነተኛ ግዢ አይደለም፤ ወጪ አይመዘገብም። ትክክለኛውን ግዢ በ 🛒 ያስገቡ።</p>`);
+}
 /* inventory */
 function renderStock() {
   const el = document.getElementById('stock-body'); if (!el) return; const ent = Object.entries(invItems), low = lowStock(), val = ent.reduce((a, [, v]) => a + (Number(v.qty) || 0) * (Number(v.cost) || 0), 0);
@@ -8553,6 +8601,7 @@ function renderStock() {
   const ccard = (t, body) => `<details data-k="c_${t.length}_${t.charCodeAt(2)}" ${(window._stockOpen || {})['c_' + t.length + '_' + t.charCodeAt(2)] ? 'open' : ''} ontoggle="(window._stockOpen=window._stockOpen||{})[this.dataset.k]=this.open" class="bg-white rounded-3xl shadow-sm"><summary class="p-4 text-sm font-extrabold text-emerald-950 cursor-pointer list-none flex justify-between items-center">${t}<span class="text-gray-400">▾</span></summary><div class="px-4 pb-4">${body}</div></details>`;
   const _h = `<div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${kpi('ዕቃዎች', ent.length)}${kpi('ዝቅተኛ/አልቋል', low.length, low.length)}${kpi('የክምችት ዋጋ', money(val) + ' ETB')}${kpi('የዛሬ ወጪ (ግዢ+ሌላ)', money(exT) + ' ETB')}</div>
   <div class="bg-[#fdf4df] rounded-2xl p-3.5 text-[11px] text-amber-900 font-bold">መንገዱ፦ 🛒 ግዢ (ወደ መጋዘን፣ ወጪ ይመዘገባል) → ➡️ ወደ ኪችን/ባሬስታ ማውጣት → ሽያጭ ሲዘጋ በአዘገጃጀቱ መጠን ከኪችን/ባሬስታ ይቀንሳል።</div>
+  ${sampleFillCard()}
   ${availCard()}
   ${card('📦 ዕቃዎች — በመጋዘን፣ ኪችን እና ባሬስታ', `<div class="flex flex-wrap gap-1.5 mb-2"><input id="stock-search" type="search" value="${esc(window._stockQ || '')}" oninput="window._stockQ=this.value;stockFilter()" placeholder="🔍 ዕቃ ፈልግ (ስም ጻፍ)..." class="flex-1 min-w-[10rem] rounded-xl px-3 py-2 text-xs font-bold"><button onclick="window._stockLow=!window._stockLow;stockFilter();renderStock()" class="px-3 py-2 rounded-xl text-xs font-extrabold ${window._stockLow ? 'bg-red-600 text-white' : 'bg-[#f5ede0] text-emerald-900'}">⚠️ ያለቁ/ዝቅተኛ ብቻ</button></div><p id="stock-search-count" class="text-[11px] text-gray-500 mb-1"></p><div class="space-y-2">${ingGroups() || '<p class="text-xs text-gray-500">ገና ዕቃ የለም — ከታች አዲስ ዕቃ ይጨምሩ፣ ከዚያ 🛒 ግዢ ይመዝግቡ</p>'}</div>
   <p class="text-xs font-extrabold text-emerald-900 mt-3 mb-1">➕ አዲስ ዕቃ (ለምሳሌ ቡና፣ ወተት፣ እንቁላል)</p><div class="flex flex-wrap gap-1.5"><input id="iv-name" placeholder="ስም" class="flex-1 min-w-[8rem] rounded-xl px-2.5 py-2 text-xs"><input id="iv-unit" placeholder="መለኪያ (kg, L, pcs)" class="w-32 rounded-xl px-2.5 py-2 text-xs"><input id="iv-min" type="number" placeholder="ሲያንስ አስጠንቅቅ" class="w-32 rounded-xl px-2.5 py-2 text-xs"><button onclick="invAdd()" class="brand-gradient text-white text-xs font-extrabold px-4 rounded-xl">+ ጨምር</button></div>`)}
