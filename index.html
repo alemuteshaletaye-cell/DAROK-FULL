@@ -2681,16 +2681,22 @@ function playChime(type = 'order') {
 }
 
 let _toastHideTimer = null;
+const _toastQ = []; let _toastBusy = false;
 function showToast(msg) {
-  const t = document.getElementById('toast');
-  if (!t) return;
-  const msgEl = document.getElementById('toast-msg');
-  if (msgEl) msgEl.textContent = msg;
+  if (!document.getElementById('toast')) return;
+  if (_toastQ.length && _toastQ[_toastQ.length - 1] === msg) return;
+  if (_toastQ.length >= 5) _toastQ.shift();
+  _toastQ.push(msg);
+  if (!_toastBusy) nextToast();
+}
+function nextToast() {
+  const t = document.getElementById('toast'), m = _toastQ.shift();
+  if (m === undefined || !t) { _toastBusy = false; return; }
+  _toastBusy = true;
+  const msgEl = document.getElementById('toast-msg'); if (msgEl) msgEl.textContent = m;
   t.classList.remove('translate-x-full', 'opacity-0');
   clearTimeout(_toastHideTimer);
-  _toastHideTimer = setTimeout(() => {
-    t.classList.add('translate-x-full', 'opacity-0');
-  }, 3200);
+  _toastHideTimer = setTimeout(() => { t.classList.add('translate-x-full', 'opacity-0'); setTimeout(nextToast, 300); }, _toastQ.length ? 2000 : 3200);
 }
 
 // ==================== 5. SYNC ENGINE ====================
@@ -2780,6 +2786,11 @@ function getUniqueValidPhones(list) {
   return out;
 }
 
+const _pendingAlerts = new Map();
+function trackPendingAlerts(list) {
+  const now = Date.now();
+  (list || []).forEach(a => { if (a && a.id && !_pendingAlerts.has(a.id) && now - (Number(a.ts) || now) < 60000) _pendingAlerts.set(a.id, { a, at: now }); });
+}
 const _localOrderMutations = new Map();
 const _recentlyPaidIds = new Set();
 const _clearedCustomerOrders = new Set();
@@ -2822,6 +2833,7 @@ function saveSharedState() {
   }));
   const cleanAlerts = applyLocalAckGuards(sharedState.alerts).slice(0, 120);
   sharedState.alerts = cleanAlerts;
+  trackPendingAlerts(cleanAlerts);
   const cleanHidden = sharedState.hiddenItemIds || [];
   const cleanWaiters = [...new Set(normalizeArray(sharedState.waiters).map(w => String(w || '').trim()).filter(Boolean))];
   sharedState.waiters = cleanWaiters;
@@ -3065,7 +3077,15 @@ function handleIncomingState(data) {
     ? { ...o, status: 'paid', paidTs: o.paidTs || nowTs }
     : o);
 
-  const newAlerts = applyLocalAckGuards(data.alerts);
+  let newAlerts = applyLocalAckGuards(data.alerts);
+  if (_pendingAlerts.size) { // keep alerts that are still on their way to the database
+    const have = new Set(newAlerts.map(a => a && a.id));
+    _pendingAlerts.forEach((v, id) => {
+      if (have.has(id) || nowTs - v.at > 40000) _pendingAlerts.delete(id);
+      else newAlerts = [applyLocalAckGuards([v.a])[0], ...newAlerts];
+    });
+    newAlerts.sort((a, b) => (Number(b && b.ts) || 0) - (Number(a && a.ts) || 0));
+  }
   const newHidden = normalizeArray(data.hiddenItemIds);
   const newRatings = normalizeArray(data.ratings);
 
@@ -6026,6 +6046,7 @@ function renderCashierView() {
 }
 
 function renderAlertColumn(channelKey, list) {
+  list = [...list].sort((a, b) => (a.seen ? 1 : 0) - (b.seen ? 1 : 0) || (Number(b.ts) || 0) - (Number(a.ts) || 0));
   const unseenCount = list.filter(a => !a.seen).length;
   document.getElementById(`count-ch-${channelKey}`).textContent = unseenCount;
   const container = document.getElementById(`list-ch-${channelKey}`);
@@ -6035,7 +6056,7 @@ function renderAlertColumn(channelKey, list) {
     return;
   }
 
-  setHtml(container, list.slice(0, 10).map(a => `
+  setHtml(container, list.slice(0, 15).map(a => `
     <div class="p-2.5 rounded-xl ${!a.seen ? 'bg-[#fdf4df] ring-1 ring-amber-400/50' : 'bg-white shadow-sm'} flex items-start justify-between gap-2">
       <div class="text-xs">
         <p class="font-bold text-emerald-950 leading-snug">${a.text}</p>
@@ -7907,7 +7928,7 @@ function renderStock() {
   <div class="grid sm:grid-cols-2 gap-1.5">${ent.map(([id, v]) => `<label class="text-[11px] font-bold text-emerald-900 flex items-center gap-2"><span class="w-32 truncate">${esc(v.name)} (${esc(v.unit)})</span><input data-ing="${id}" type="number" step="any" value="${((invRecipes[sel] || {})[id]) || ''}" class="w-24 rounded-lg px-2 py-1"></label>`).join('') || '<p class="text-xs text-gray-500">መጀመሪያ የክምችት ዕቃ ይጨምሩ</p>'}</div>
   ${(() => { const r = invRecipes[sel] || {}, m = MENU_ITEMS.find(x => x.id === sel), c = Object.entries(r).reduce((a, [k, q]) => a + q * ((invItems[k] || {}).cost || 0), 0); return Object.keys(r).length && m ? `<p class="text-[11px] mt-2 text-emerald-800 font-bold">ወጪ ግምት: ${c.toFixed(1)} ETB • ዋጋ ${m.price} • ትርፍ ≈ ${(m.price - c).toFixed(1)} ETB</p>` : ''; })()}
   <button onclick="invSaveRecipe()" class="mt-2 brand-gradient text-white text-xs font-extrabold px-4 py-2 rounded-xl">💾 አዘገጃጀት አስቀምጥ</button>`)}
-  ${card('🕘 የቅርብ ጊዜ የክምችት እንቅስቃሴ', `<div class="text-[11px] space-y-0.5 max-h-48 overflow-y-auto">${Object.values(invLog).sort((a, b) => b.ts - a.ts).map(l => `<p><span class="text-gray-500">${new Date(l.ts).toLocaleString([], { hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' })}</span> ${esc((invItems[l.ing] || {}).name || l.ing)} <b class="${l.delta < 0 ? 'text-red-600' : 'text-emerald-700'}">${l.delta > 0 ? '+' : ''}${Number(l.delta).toFixed(1)}</b> — ${esc(l.reason)} (${esc(l.by)})</p>`).join('') || '<p class="text-gray-500">ገና የለም</p>'}</div>`)}`;
+  ${ccard('🕘 የቅርብ ጊዜ የክምችት እንቅስቃሴ', `<div class="text-[11px] space-y-0.5 max-h-48 overflow-y-auto">${Object.values(invLog).sort((a, b) => b.ts - a.ts).map(l => `<p><span class="text-gray-500">${new Date(l.ts).toLocaleString([], { hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' })}</span> ${esc((invItems[l.ing] || {}).name || l.ing)} <b class="${l.delta < 0 ? 'text-red-600' : 'text-emerald-700'}">${l.delta > 0 ? '+' : ''}${Number(l.delta).toFixed(1)}</b> — ${esc(l.reason)} (${esc(l.by)})</p>`).join('') || '<p class="text-gray-500">ገና የለም</p>'}</div>`)}`;
   { const ae = document.activeElement; if (window._forceStock || !(ae && el.contains(ae) && ae.matches('input,select'))) setHtml(el, _h); window._forceStock = false; stockFilter(); }
   const b = document.getElementById('badge-stock'); if (b) { b.textContent = low.length; b.classList.toggle('hidden', !low.length); }
 }
@@ -8513,17 +8534,21 @@ function stockFilter() {
 function renderStock() {
   const el = document.getElementById('stock-body'); if (!el) return; const ent = Object.entries(invItems), low = lowStock(), val = ent.reduce((a, [, v]) => a + itTotal(v) * (Number(v.cost) || 0), 0), ex = Object.entries((finState || {}).expenses || {}), exT = ex.reduce((a, [, e]) => a + (Number(e.amt) || 0), 0);
   const sel = document.getElementById('rc-item') ? document.getElementById('rc-item').value : (MENU_ITEMS[0] || {}).id;
-  const row = ([id, v]) => { const q = itQty(v), lo = itTotal(v) <= (Number(v.min) || 0), u = esc(v.unit); return `<div data-sname="${esc(String(v.name || '')).toLowerCase()}" data-low="${lo ? 1 : 0}" class="${lo ? 'bg-red-50 ring-1 ring-red-200' : 'bg-[#f7efe3]'} rounded-2xl p-3 text-xs"><div class="flex justify-between items-center"><b class="text-sm">${esc(v.name)}</b><span>${lo ? '<b class="text-red-600">⚠️ አልቋል/ዝቅተኛ</b>' : ''} <button onclick="invDel('${id}')" class="text-red-600">🗑</button></span></div>
-    <div class="grid grid-cols-3 gap-1.5 text-center my-2">${['store', 'kitchen', 'bar'].map(k => `<div class="bg-white/90 rounded-xl p-1.5"><p class="text-[10px] text-emerald-700">${LOC[k]}</p><b class="${q[k] < 0 ? 'text-red-600' : ''}">${q[k].toFixed(1)} ${u}</b></div>`).join('')}</div>
-    <div class="flex flex-wrap gap-1.5 items-center"><button onclick="stockOp('buy','${id}')" class="bg-emerald-700 text-white font-bold px-2.5 py-1.5 rounded-lg">🛒 ግዢ</button><button onclick="stockOp('issue','${id}')" class="bg-[#fdf4df] font-bold px-2.5 py-1.5 rounded-lg">➡️ ወደ ኪችን/ባሬስታ</button><button onclick="stockOp('adj','${id}')" class="bg-white shadow-sm font-bold px-2.5 py-1.5 rounded-lg">✏️ ማስተካከያ</button><span class="text-gray-500 ml-auto">ዋጋ ≈ ${(Number(v.cost) || 0).toFixed(1)}/${u} • ዝቅተኛ ${v.min || 0}</span></div></div>`; };
+  const row = ([id, v]) => { const q = itQty(v), tot = itTotal(v), lo = tot <= (Number(v.min) || 0), u = esc(v.unit), open = (window._stockOpen || {})[id];
+    return `<details data-sname="${esc(String(v.name || '')).toLowerCase()}" data-low="${lo ? 1 : 0}" data-k="${id}" ${open ? 'open' : ''} ontoggle="(window._stockOpen=window._stockOpen||{})[this.dataset.k]=this.open" class="${lo ? 'bg-red-50 ring-1 ring-red-200' : 'bg-[#f7efe3]'} rounded-2xl text-xs">
+      <summary class="flex items-center justify-between gap-2 px-3 py-2.5 cursor-pointer list-none"><span class="flex items-center gap-2 min-w-0"><span>${lo ? '🔴' : '🟢'}</span><b class="text-sm truncate">${esc(v.name)}</b></span><span class="flex items-center gap-2 shrink-0"><b class="${lo ? 'text-red-600' : ''}">${tot.toFixed(1)} ${u}</b><button onclick="event.preventDefault();event.stopPropagation();stockOp('buy','${id}')" class="bg-emerald-700 text-white font-bold px-2.5 py-1 rounded-lg">🛒</button><span class="text-gray-400">▾</span></span></summary>
+      <div class="px-3 pb-3"><div class="grid grid-cols-3 gap-1.5 text-center mb-2">${['store', 'kitchen', 'bar'].map(k => `<div class="bg-white/90 rounded-xl p-1.5"><p class="text-[10px] text-emerald-700">${LOC[k]}</p><b class="${q[k] < 0 ? 'text-red-600' : ''}">${q[k].toFixed(1)} ${u}</b></div>`).join('')}</div>
+      <div class="flex flex-wrap gap-1.5 items-center"><button onclick="stockOp('buy','${id}')" class="bg-emerald-700 text-white font-bold px-2.5 py-1.5 rounded-lg">🛒 ግዢ</button><button onclick="stockOp('issue','${id}')" class="bg-[#fdf4df] font-bold px-2.5 py-1.5 rounded-lg">➡️ ወደ ኪችን/ባሬስታ</button><button onclick="stockOp('adj','${id}')" class="bg-white shadow-sm font-bold px-2.5 py-1.5 rounded-lg">✏️ ማስተካከያ</button><button onclick="invDel('${id}')" class="text-red-600 px-2">🗑</button></div>
+      <p class="text-gray-500 mt-1.5">ዋጋ ≈ ${(Number(v.cost) || 0).toFixed(1)}/${u} • ዝቅተኛ ${v.min || 0}${lo ? ' • <b class="text-red-600">⚠️ አልቋል/ዝቅተኛ</b>' : ''}</p></div></details>`; };
+  const ccard = (t, body) => `<details data-k="c_${t.length}_${t.charCodeAt(2)}" ${(window._stockOpen || {})['c_' + t.length + '_' + t.charCodeAt(2)] ? 'open' : ''} ontoggle="(window._stockOpen=window._stockOpen||{})[this.dataset.k]=this.open" class="bg-white rounded-3xl shadow-sm"><summary class="p-4 text-sm font-extrabold text-emerald-950 cursor-pointer list-none flex justify-between items-center">${t}<span class="text-gray-400">▾</span></summary><div class="px-4 pb-4">${body}</div></details>`;
   const _h = `<div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${kpi('ዕቃዎች', ent.length)}${kpi('ዝቅተኛ/አልቋል', low.length, low.length)}${kpi('የክምችት ዋጋ', money(val) + ' ETB')}${kpi('የዛሬ ወጪ (ግዢ+ሌላ)', money(exT) + ' ETB')}</div>
   <div class="bg-[#fdf4df] rounded-2xl p-3.5 text-[11px] text-amber-900 font-bold">መንገዱ፦ 🛒 ግዢ (ወደ መጋዘን፣ ወጪ ይመዘገባል) → ➡️ ወደ ኪችን/ባሬስታ ማውጣት → ሽያጭ ሲዘጋ በአዘገጃጀቱ መጠን ከኪችን/ባሬስታ ይቀንሳል።</div>
   ${availCard()}
-  ${card('📦 ዕቃዎች — በመጋዘን፣ ኪችን እና ባሬስታ', `<div class="flex flex-wrap gap-1.5 mb-2"><input id="stock-search" type="search" value="${esc(window._stockQ || '')}" oninput="window._stockQ=this.value;stockFilter()" placeholder="🔍 ዕቃ ፈልግ (ስም ጻፍ)..." class="flex-1 min-w-[10rem] rounded-xl px-3 py-2 text-xs font-bold"><button onclick="window._stockLow=!window._stockLow;stockFilter();renderStock()" class="px-3 py-2 rounded-xl text-xs font-extrabold ${window._stockLow ? 'bg-red-600 text-white' : 'bg-[#f5ede0] text-emerald-900'}">⚠️ ያለቁ/ዝቅተኛ ብቻ</button></div><p id="stock-search-count" class="text-[11px] text-gray-500 mb-1"></p><div class="space-y-2">${ent.map(row).join('') || '<p class="text-xs text-gray-500">ገና ዕቃ የለም — ከታች አዲስ ዕቃ ይጨምሩ፣ ከዚያ 🛒 ግዢ ይመዝግቡ</p>'}</div>
+  ${card('📦 ዕቃዎች — በመጋዘን፣ ኪችን እና ባሬስታ', `<div class="flex flex-wrap gap-1.5 mb-2"><input id="stock-search" type="search" value="${esc(window._stockQ || '')}" oninput="window._stockQ=this.value;stockFilter()" placeholder="🔍 ዕቃ ፈልግ (ስም ጻፍ)..." class="flex-1 min-w-[10rem] rounded-xl px-3 py-2 text-xs font-bold"><button onclick="window._stockLow=!window._stockLow;stockFilter();renderStock()" class="px-3 py-2 rounded-xl text-xs font-extrabold ${window._stockLow ? 'bg-red-600 text-white' : 'bg-[#f5ede0] text-emerald-900'}">⚠️ ያለቁ/ዝቅተኛ ብቻ</button></div><p id="stock-search-count" class="text-[11px] text-gray-500 mb-1"></p><div class="space-y-2">${[...ent].sort((x, y) => ((itTotal(x[1]) <= (Number(x[1].min) || 0)) ? 0 : 1) - ((itTotal(y[1]) <= (Number(y[1].min) || 0)) ? 0 : 1) || String(x[1].name).localeCompare(String(y[1].name))).map(row).join('') || '<p class="text-xs text-gray-500">ገና ዕቃ የለም — ከታች አዲስ ዕቃ ይጨምሩ፣ ከዚያ 🛒 ግዢ ይመዝግቡ</p>'}</div>
   <p class="text-xs font-extrabold text-emerald-900 mt-3 mb-1">➕ አዲስ ዕቃ (ለምሳሌ ቡና፣ ወተት፣ እንቁላል)</p><div class="flex flex-wrap gap-1.5"><input id="iv-name" placeholder="ስም" class="flex-1 min-w-[8rem] rounded-xl px-2.5 py-2 text-xs"><input id="iv-unit" placeholder="መለኪያ (kg, L, pcs)" class="w-32 rounded-xl px-2.5 py-2 text-xs"><input id="iv-min" type="number" placeholder="ሲያንስ አስጠንቅቅ" class="w-32 rounded-xl px-2.5 py-2 text-xs"><button onclick="invAdd()" class="brand-gradient text-white text-xs font-extrabold px-4 rounded-xl">+ ጨምር</button></div>`)}
-  ${card('💸 ወጪዎች ዛሬ (ግዢ እና ሌሎች)', `<div class="text-xs space-y-0.5 mb-2">${ex.map(([i, e]) => `<p>${e.kind === 'purchase' ? '🛒' : '💸'} ${esc(e.desc)} — <b>${money(e.amt)}</b> ETB <span class="text-gray-500">(${e.src === 'bank' ? '🏦' : '💵'} ${esc(e.by)})</span></p>`).join('') || '<p class="text-gray-500">ዛሬ ወጪ የለም</p>'}</div>
+  ${ccard('💸 ወጪዎች ዛሬ (ግዢ እና ሌሎች)', `<div class="text-xs space-y-0.5 mb-2">${ex.map(([i, e]) => `<p>${e.kind === 'purchase' ? '🛒' : '💸'} ${esc(e.desc)} — <b>${money(e.amt)}</b> ETB <span class="text-gray-500">(${e.src === 'bank' ? '🏦' : '💵'} ${esc(e.by)})</span></p>`).join('') || '<p class="text-gray-500">ዛሬ ወጪ የለም</p>'}</div>
   <p class="text-xs font-extrabold text-emerald-900 mb-1">ሌላ ወጪ (ኪራይ፣ ደመወዝ፣ መብራት፣ ማጓጓዣ…)</p><div class="flex flex-wrap gap-1.5"><input id="ex-desc2" placeholder="ምን?" class="flex-1 min-w-[8rem] rounded-xl px-2.5 py-2 text-xs"><input id="ex-amt2" type="number" placeholder="ብር" class="w-24 rounded-xl px-2.5 py-2 text-xs"><select id="ex-src2" class="rounded-xl px-2.5 py-2 text-xs"><option value="cash">💵 ካሽ</option><option value="bank">🏦 ባንክ/ቴሌብር</option></select><button onclick="exAdd()" class="brand-gradient text-white text-xs font-extrabold px-4 rounded-xl">+ መዝግብ</button></div>`)}
-  ${card('🧪 አዘገጃጀት — አንድ ሽያጭ ምን ያህል ይፈጃል', `<select id="rc-item" onchange="window._forceStock=true;renderStock()" class="w-full rounded-xl px-2.5 py-2 text-xs font-bold mb-2">${MENU_ITEMS.map(m => `<option value="${m.id}" ${m.id === sel ? 'selected' : ''}>${esc(m.am)} (${esc(m.en)})</option>`).join('')}</select>
+  ${ccard('🧪 አዘገጃጀት — አንድ ሽያጭ ምን ያህል ይፈጃል', `<select id="rc-item" onchange="window._forceStock=true;renderStock()" class="w-full rounded-xl px-2.5 py-2 text-xs font-bold mb-2">${MENU_ITEMS.map(m => `<option value="${m.id}" ${m.id === sel ? 'selected' : ''}>${esc(m.am)} (${esc(m.en)})</option>`).join('')}</select>
   <div class="grid sm:grid-cols-2 gap-1.5">${ent.map(([id, v]) => `<label class="text-[11px] font-bold text-emerald-900 flex items-center gap-2"><span class="w-32 truncate">${esc(v.name)} (${esc(v.unit)})</span><input data-ing="${id}" type="number" step="any" value="${((invRecipes[sel] || {})[id]) || ''}" class="w-24 rounded-lg px-2 py-1"></label>`).join('') || '<p class="text-xs text-gray-500">መጀመሪያ ዕቃ ይጨምሩ</p>'}</div>
   ${(() => { const r = invRecipes[sel] || {}, m = MENU_ITEMS.find(x => x.id === sel), c = Object.entries(r).reduce((a, [k, q]) => a + q * ((invItems[k] || {}).cost || 0), 0); return Object.keys(r).length && m ? `<p class="text-[11px] mt-2 text-emerald-800 font-bold">ወጪ ግምት: ${c.toFixed(1)} ETB • ዋጋ ${m.price} • ትርፍ ≈ ${(m.price - c).toFixed(1)} ETB</p>` : ''; })()}
   ${invEst[sel] ? '<p class="text-[11px] font-extrabold text-amber-800 bg-[#fdf4df] rounded-xl px-2.5 py-1.5 mb-1">⚠️ ይህ የተገመተ መጠን ነው — ከሼፍ ጋር አረጋግጠው አስተካክለው 💾 ያስቀምጡ</p>' : ''}<p class="text-[11px] text-gray-500 mt-1">ምግብ ሲሸጥ ከ🍳 ኪችን፣ መጠጥ ሲሸጥ ከ🍹 ባሬስታ ይቀነሳል።</p><button onclick="invSaveRecipe()" class="mt-2 brand-gradient text-white text-xs font-extrabold px-4 py-2 rounded-xl">💾 አስቀምጥ</button>`)}
