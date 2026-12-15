@@ -1296,7 +1296,8 @@ body {
       </div>
 
       <!-- LIVE VISUAL ORDER TRACKER (Prominent Above Menu When Active) -->
-      <div id="customer-tracker" class="hidden bg-white rounded-2xl p-4 sm:p-5 shadow-sm mb-5"></div>
+      <div id="customer-tracker" class="hidden bg-white rounded-2xl p-4 sm:p-5 shadow-sm mb-3"></div>
+      <div id="ct-sig-mount" class="hidden mb-5"></div>
 
       <!-- STRICT TABLE LOCK BANNER -->
       <div id="customer-locked-panel" class="hidden mb-5">
@@ -1616,6 +1617,7 @@ body {
       <!-- TAB 3: LIVE ORDER TRACKING & HISTORY -->
       <div id="da-panel-track" class="hidden space-y-4">
         <div id="da-tracker-card" class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm"></div>
+        <div id="da-sig-mount" class="hidden"></div>
         <div id="da-history-card" class="bg-white rounded-3xl p-4 shadow-sm space-y-3 hidden"></div>
       </div>
 
@@ -2998,7 +3000,12 @@ function markLocalOrderMutation(order, isPaid = false) {
 function persistCustomerLocalOrders() {
   if (typeof syncMode !== 'undefined' && syncMode !== 'customer') return;
   try {
-    const active = (sharedState.orders || []).filter(o => o && o.status !== 'paid' && !isCustomerOrderCleared(o.id));
+    const activeDelivId = localStorage.getItem('darik_my_delivery') || '';
+    const active = (sharedState.orders || []).filter(o => {
+      if (!o || !o.id) return false;
+      if (o.table === '🛵 Delivery' && activeDelivId && o.id === activeDelivId) return true;
+      return o.status !== 'paid' && !isCustomerOrderCleared(o.id);
+    });
     if (!active.length) {
       try { sessionStorage.removeItem('darik_cust_orders'); } catch (e) {}
       try { localStorage.removeItem('darik_cust_orders_v2'); } catch (e) {}
@@ -3014,8 +3021,13 @@ function loadCustomerLocalOrders() {
   try {
     const rawStr = localStorage.getItem('darik_cust_orders_v2') || sessionStorage.getItem('darik_cust_orders') || 'null';
     const raw = JSON.parse(rawStr);
-    if (!raw || !Array.isArray(raw.orders) || Date.now() - (raw.ts || 0) > 7200000) return [];
-    return raw.orders.filter(o => o && o.id && o.status !== 'paid' && !isCustomerOrderCleared(o.id) && !isStaffPaidId(o.id));
+    if (!raw || !Array.isArray(raw.orders) || Date.now() - (raw.ts || 0) > 12 * 3600000) return [];
+    const activeDelivId = localStorage.getItem('darik_my_delivery') || '';
+    return raw.orders.filter(o => {
+      if (!o || !o.id) return false;
+      if (o.table === '🛵 Delivery' && activeDelivId && o.id === activeDelivId) return true;
+      return o.status !== 'paid' && !isCustomerOrderCleared(o.id) && !isStaffPaidId(o.id);
+    });
   } catch (e) { return []; }
 }
 
@@ -3747,14 +3759,21 @@ function startStaffSync() {
   const poll = setInterval(runPoll, 6000);
   syncOffs.push(() => { clearInterval(sweep); clearInterval(poll); });
 }
+const _claimingIncomingKeys = new Set();
 async function claimIncoming(ref, key) {
+  if (!key || _claimingIncomingKeys.has(key)) return;
+  _claimingIncomingKeys.add(key);
   let claimed = null;
-  const lr = window._lockedRole;
-  if (lr && lr !== 'cashier' && lr !== 'waiter') await new Promise(r => setTimeout(r, 4000 + Math.random() * 3000));
   try {
+    const lr = window._lockedRole;
+    if (lr && lr !== 'cashier' && lr !== 'waiter') await new Promise(r => setTimeout(r, 900 + Math.random() * 500));
     const res = await ref.child(key).transaction(cur => { claimed = cur; return cur ? null : undefined; });
-    if (res.committed && claimed) await processIncoming(claimed);
+    if (res.committed && claimed) {
+      await processIncoming(claimed);
+      publishMirrors();
+    }
   } catch (e) { console.error('claim failed', e); }
+  finally { _claimingIncomingKeys.delete(key); }
 }
 function processIncoming(m) {
   const d = m.data || {}, S = sharedState;
@@ -3849,10 +3868,10 @@ function publishMirrors() {
   const activeOrders = (sharedState.orders || []).filter(o => {
     if (!o) return false;
     if (o.status !== 'paid') return true;
-    // Keep recently delivered Delivery mirrors live for 2 hours so customers can sign/confirm & view receipt
+    // Keep recently delivered Delivery mirrors live for 12 hours so customers can sign/confirm & view receipt
     if (o.table === '🛵 Delivery') {
       const refTs = Number(o.deliveredConfirmedAt || o.paidTs || o.createdTs || 0);
-      return refTs > 0 && (nowTs - refTs < 2 * 3600000);
+      return refTs > 0 && (nowTs - refTs < 12 * 3600000);
     }
     return false;
   });
@@ -3923,7 +3942,9 @@ function publishMirrors() {
     if (pubCache[path] !== v) { pubCache[path] = v; upd[path] = marker; }
   });
 
-  Object.keys(pubCache).forEach(k => { if (/^(table_view|delivery_view)\//.test(k) && !live.has(k)) { upd[k] = null; delete pubCache[k]; } });
+  if (_staffRemoteReady) {
+    Object.keys(pubCache).forEach(k => { if (/^(table_view|delivery_view)\//.test(k) && !live.has(k)) { upd[k] = null; delete pubCache[k]; } });
+  }
   (sharedState.alerts || []).forEach(a => { if (a.isCall && a.seen && !pubCache['cs_' + a.id]) { pubCache['cs_' + a.id] = 1; upd['call_status/' + a.id] = true; } });
   if (isStaffUser(authUser)) {
     const cfg = JSON.stringify({ hiddenItemIds: sharedState.hiddenItemIds || [], houseSpecial: sharedState.houseSpecial || DEFAULT_HOUSE_SPECIAL, itemImages: sharedState.itemImages || {}, deliveryFee: getDeliveryFee(), extraPrices: sharedState.extraPrices || {}, paymentAccounts: getPaymentAccounts(), avail: window._avail || {} });
@@ -4010,7 +4031,58 @@ function startCustomerSync() {
     if (!hasShownInitialSpecial && currentTab === 'customer' && sp.active && !isItemHidden(sp.itemId) && !getActiveTableOrder(customerTable)) { hasShownInitialSpecial = true; openSpecialPopup(false); }
   };
   ref.on('value', cb, e => console.warn('config', e)); syncOffs.push(() => ref.off('value', cb));
-  watchMyTable(); watchMyDelivery();
+  watchMyTable(true); watchMyDelivery(true);
+
+  const refreshCustomerMirrors = () => {
+    if (!db || syncMode !== 'customer') return;
+    try { db.goOnline(); } catch (e) {}
+    watchMyTable(false);
+    watchMyDelivery(false);
+    const tbl = customerTable;
+    if (tbl && tbl !== 'Takeaway' && Number(tbl)) {
+      db.ref('table_view/' + Number(tbl)).once('value')
+        .then(s => applyMirror(s.val(), o => o.table !== '🛵 Delivery' && String(o.table) === String(tbl), 'tbl_' + tbl))
+        .catch(() => {});
+    }
+    const did = localStorage.getItem('darik_my_delivery');
+    if (did) {
+      db.ref('delivery_view/' + did).once('value')
+        .then(s => applyMirror(s.val(), o => o.id === did, 'del_' + did))
+        .catch(() => {});
+    }
+    if ((sharedState.orders || []).some(o => o && o._needsCloudSend)) customerFlush();
+  };
+
+  const onWake = () => { if (document.visibilityState === 'visible') refreshCustomerMirrors(); };
+  document.addEventListener('visibilitychange', onWake);
+  window.addEventListener('focus', onWake);
+  window.addEventListener('online', refreshCustomerMirrors);
+  syncOffs.push(() => {
+    document.removeEventListener('visibilitychange', onWake);
+    window.removeEventListener('focus', onWake);
+    window.removeEventListener('online', refreshCustomerMirrors);
+  });
+
+  // Lightweight 4s live safety check only when customer has an active delivery or an in-flight table order
+  const liveBeat = setInterval(() => {
+    if (document.visibilityState === 'hidden' || !db || syncMode !== 'customer') return;
+    const did = localStorage.getItem('darik_my_delivery');
+    const hasInFlight = (sharedState.orders || []).some(o => o && (o._needsCloudSend || (!mirrorSeen.has(o.id) && o.status !== 'paid')));
+    if (hasInFlight) customerFlush();
+    if (did) {
+      watchMyDelivery(false);
+      db.ref('delivery_view/' + did).once('value')
+        .then(s => applyMirror(s.val(), o => o.id === did, 'del_' + did))
+        .catch(() => {});
+    }
+    const tbl = customerTable;
+    if (tbl && tbl !== 'Takeaway' && Number(tbl) && (hasInFlight || getActiveTableOrder(tbl))) {
+      db.ref('table_view/' + Number(tbl)).once('value')
+        .then(s => applyMirror(s.val(), o => o.table !== '🛵 Delivery' && String(o.table) === String(tbl), 'tbl_' + tbl))
+        .catch(() => {});
+    }
+  }, 4000);
+  syncOffs.push(() => clearInterval(liveBeat));
 }
 function wipeCustomerPhoneMemory(orderId) { // the table was closed: forget this device's phone number and group data
   try { localStorage.removeItem('darik_phone'); localStorage.removeItem('darik_group_phones'); if (orderId) { localStorage.removeItem('darik_draw_dismissed_' + orderId); localStorage.removeItem('darik_order_draw_' + orderId); } } catch (e) {}
@@ -4019,8 +4091,15 @@ function wipeCustomerPhoneMemory(orderId) { // the table was closed: forget this
 function applyMirror(m, matchFn, cacheKey) {
   const local0 = sharedState.orders.find(matchFn);
   const isDeliveryMirror = (m && m.table === '🛵 Delivery') || (cacheKey && String(cacheKey).startsWith('del_')) || (local0 && local0.table === '🛵 Delivery');
-  // an old "closed" marker must not wipe a NEWER order this phone has just placed
-  if (!isDeliveryMirror && m && (m.clearedAt || m.status === 'paid') && local0 && local0.id !== m.clearedOrderId && (Number(local0.createdTs) || 0) > (Number(m.clearedAt) || 0) + 1000) m = null;
+  // CRITICAL: An older table-closed marker (from a previous customer) MUST NEVER close a brand-new order this phone just placed,
+  // even when phone & tablet clocks differ! Only close `local0` if the marker matches `local0.id` OR this phone already saw `local0.id` live.
+  if (!isDeliveryMirror && m && (m.clearedAt || m.status === 'paid') && local0) {
+    const matchesThisOrder = !!(m.clearedOrderId && local0.id === m.clearedOrderId);
+    const wasSeenLive = mirrorSeen.has(local0.id);
+    if (!matchesThisOrder && !wasSeenLive) {
+      m = null;
+    }
+  }
   const sig = JSON.stringify(m || null);
   const local = sharedState.orders.find(matchFn), keep = sharedState.orders.filter(o => !matchFn(o));
   if (!isDeliveryMirror && m && (m.clearedAt || m.status === 'paid')) {
@@ -4055,36 +4134,40 @@ function applyMirror(m, matchFn, cacheKey) {
     recordSentCustomerOrderKey(orderKey(m));
     outbox.pend[m.id] = m.pendingItems.length;
     outbox.pendTip[m.id] = Number(m.pendingTip) || 0;
+    let needsGroupFlush = false;
     if (local && local.id === m.id) {
-      if (Number(local.guestCount) > (Number(m.guestCount) || 1)) m.guestCount = Number(local.guestCount);
+      if (Number(local.guestCount) > (Number(m.guestCount) || 1)) { m.guestCount = Number(local.guestCount); needsGroupFlush = true; }
       const mergedPhones = getUniqueValidPhones([...normalizeArray(m.phones), ...normalizeArray(local.phones)]);
-      if (mergedPhones.length > normalizeArray(m.phones).length) m.phones = mergedPhones;
-      if (local.drawTriggered && !m.drawTriggered) m.drawTriggered = true;
-      if (local.drawInviteDismissed && !m.drawInviteDismissed) m.drawInviteDismissed = true;
-      if (local.instantDraw && !m.instantDraw) m.instantDraw = local.instantDraw;
+      if (mergedPhones.length > normalizeArray(m.phones).length) { m.phones = mergedPhones; needsGroupFlush = true; }
+      if (local.drawTriggered && !m.drawTriggered) { m.drawTriggered = true; needsGroupFlush = true; }
+      if (local.drawInviteDismissed && !m.drawInviteDismissed) { m.drawInviteDismissed = true; needsGroupFlush = true; }
+      if (local.instantDraw && !m.instantDraw) { m.instantDraw = local.instantDraw; needsGroupFlush = true; }
       if (local.deliveredConfirmedAt && !m.deliveredConfirmedAt) m.deliveredConfirmedAt = local.deliveredConfirmedAt;
       if (local.deliveredConfirmedBy && !m.deliveredConfirmedBy) m.deliveredConfirmedBy = local.deliveredConfirmedBy;
       if (local.hasDeliverySignature && !m.hasDeliverySignature) m.hasDeliverySignature = true;
     }
     sharedState.orders = [...keep, m];
     persistCustomerLocalOrders();
+    if (needsGroupFlush) setTimeout(() => customerFlush(), 50);
     if (!document.getElementById('modal-group-verify')?.classList.contains('hidden') && window._gvOrderId === m.id && typeof renderGroupVerifyModal === 'function') {
       renderGroupVerifyModal(m.id);
     }
-  } else if (local && local._needsCloudSend === true && !mirrorSeen.has(local.id) && !isCustomerOrderCleared(local.id) && Date.now() - (local.createdTs || 0) < 180000) {
-    /* ገና ወደ ካሸር አልደረሰም፤ የራሱን ቅጂ ያቆያል */
+  } else if (isDeliveryMirror && local && local.id === localStorage.getItem('darik_my_delivery') && (Date.now() - (Number(local.createdTs) || 0) < 24 * 3600000)) {
+    /* Active Delivery order on customer phone: NEVER wipe on transient null mirror (prevents disappearing while waiting or signing!) */
+  } else if (local && !mirrorSeen.has(local.id) && !isCustomerOrderCleared(local.id) && (local._needsCloudSend === true || (Date.now() - (Number(local._sentAt || local.createdTs) || 0) < 600000))) {
+    /* Order is sent to incoming/ and waiting for staff to publish mirror: keep local copy intact */
   } else {
-    if (local && local.id && !local._needsCloudSend) recordClearedCustomerOrder(local.id);
+    if (local && local.id && !local._needsCloudSend && mirrorSeen.has(local.id)) recordClearedCustomerOrder(local.id);
     sharedState.orders = keep;
     persistCustomerLocalOrders();
   }
   renderAllViews();
 }
-function watchMyTable() {
-  if (syncMode !== 'customer') return;
+function watchMyTable(force) {
+  if (isAnyStaff()) return;
   const t = customerTable;
   if (window._serverSyncAvailable) {
-    if (t !== watchedTable) {
+    if (force || t !== watchedTable) {
       watchedTable = t;
       sendWsSubscribe();
       fetchServerPublicState();
@@ -4092,7 +4175,7 @@ function watchMyTable() {
     return;
   }
   if (!db) return;
-  if (t === watchedTable) return;
+  if (!force && t === watchedTable && tableRef) return;
   if (tableRef && tableCb) tableRef.off('value', tableCb);
   watchedTable = t; tableRef = null;
   if (t === 'Takeaway' || !Number(t)) return;
@@ -4101,11 +4184,11 @@ function watchMyTable() {
   tableRef.on('value', tableCb, e => console.warn('table', e));
   syncOffs.push(() => { if (tableRef && tableCb) tableRef.off('value', tableCb); });
 }
-function watchMyDelivery() {
-  if (syncMode !== 'customer') return;
+function watchMyDelivery(force) {
+  if (isAnyStaff()) return;
   const id = localStorage.getItem('darik_my_delivery');
   if (window._serverSyncAvailable) {
-    if (id && id !== watchedDel) {
+    if (id && (force || id !== watchedDel)) {
       watchedDel = id;
       sendWsSubscribe();
       fetchServerPublicState();
@@ -4113,7 +4196,8 @@ function watchMyDelivery() {
     return;
   }
   if (!db) return;
-  if (!id || id === watchedDel) return;
+  if (!id) return;
+  if (!force && id === watchedDel && delRef) return;
   if (delRef && delCb) delRef.off('value', delCb);
   watchedDel = id; delRef = db.ref('delivery_view/' + id);
   delCb = snap => applyMirror(snap.val(), o => o.id === id, 'del_' + id);
@@ -4173,7 +4257,7 @@ function collectPendingCustomerOps() {
         instantDraw: o.instantDraw || null
       };
       const metaSig = JSON.stringify(metaObj);
-      if (mirrorSeen.has(o.id) && outbox.orderMeta[o.id] && outbox.orderMeta[o.id] !== metaSig) {
+      if (outbox.orderMeta[o.id] && outbox.orderMeta[o.id] !== metaSig) {
         const opKey = 'gmeta_' + o.id + '_' + metaSig.length;
         if (!inFlightOps.has(opKey)) {
           ops.push({
@@ -4182,7 +4266,7 @@ function collectPendingCustomerOps() {
             commit: () => { outbox.orderMeta[o.id] = metaSig; }
           });
         }
-      } else if (mirrorSeen.has(o.id) && !outbox.orderMeta[o.id]) {
+      } else if (!outbox.orderMeta[o.id]) {
         outbox.orderMeta[o.id] = metaSig;
       }
     } else if (o._needsCloudSend === true && (!o.createdTs || Date.now() - Number(o.createdTs) < 900000)) {
@@ -4194,6 +4278,7 @@ function collectPendingCustomerOps() {
           opKey, opId: opKey, type: 'order', data: cleanCopy,
           commit: () => {
             o._needsCloudSend = false;
+            o._sentAt = Date.now();
             outbox.orders.add(k);
             recordSentCustomerOrderKey(k);
             persistCustomerLocalOrders();
@@ -5373,7 +5458,9 @@ function generateUniqueOrderId(prefix) {
   return `${prefix}-${Date.now().toString(36).toUpperCase().slice(-5)}`;
 }
 
+let _submittingCustomerOrder = false;
 async function submitCustomerOrder() {
+  if (_submittingCustomerOrder) return;
   const entries = Object.entries(cart);
   if (entries.length === 0) return;
 
@@ -5415,81 +5502,98 @@ async function submitCustomerOrder() {
   }).filter(Boolean);
   if (newItems.length === 0) return;
 
-  const note = (document.getElementById('order-note').value || document.getElementById('customer-upfront-note').value || '').trim();
-  let targetOrder = null;
-
-  {
-    const subtotal = newItems.reduce((sum, i) => sum + i.price * i.qty, 0);
-    const isTakeaway = customerTable === 'Takeaway';
-    const locTitle = isTakeaway ? '🛍️ Takeaway' : `ጠረጴዛ #${customerTable}`;
-    const guestTag = splitCount > 1 ? ` (${splitCount} ሰው)` : '';
-    const custPhones = typeof getCustPhones === 'function' ? getCustPhones() : [];
-
-    const orderObj = {
-      id: generateUniqueOrderId('ORD'),
-      table: customerTable,
-      guestCount: splitCount,
-      source: isTakeaway ? 'QR Takeaway' : 'QR Scan',
-      status: 'active',
-      items: newItems,
-      pendingItems: [],
-      tip: Number(selectedTip),
-      pendingTip: 0,
-      total: subtotal + Number(selectedTip),
-      note: note,
-      phone: custPhones[0] || getCustPhone(),
-      phones: custPhones,
-      presenceCheckins: [],
-      presenceVerifiedCount: 0,
-      seenKitchen: false,
-      seenBarista: false,
-      createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      createdTs: Date.now(),
-      _needsCloudSend: true
-    };
-    sharedState.orders.unshift(orderObj);
-    targetOrder = orderObj;
-
-    sharedState.alerts.unshift({
-      id: `neword_${Date.now()}`,
-      channel: 'customer',
-      text: `🆕 ${locTitle}${guestTag}: አዲስ ትዕዛዝ (${subtotal + Number(selectedTip)} ETB) ገብቷል!`,
-      seen: false,
-      ts: Date.now(), time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    });
-  }
-
-  if (targetOrder) {
-    markLocalOrderMutation(targetOrder, false);
-    try { localStorage.setItem('darik_last_group_order', targetOrder.id); } catch (e) {}
+  _submittingCustomerOrder = true;
+  const submitBtn = document.getElementById('btn-submit-cart');
+  const origBtnHtml = submitBtn ? submitBtn.innerHTML : '';
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = '<span class="mx-auto">⏳ ትዕዛዝዎ እየተላከ ነው...</span>';
   }
 
   try {
-    localStorage.setItem('darik_last_order', JSON.stringify({
-      items: newItems.map(i => ({ id: i.id, am: i.am, qty: i.qty })),
-      ts: Date.now()
-    }));
-  } catch (e) {}
+    const note = (document.getElementById('order-note').value || document.getElementById('customer-upfront-note').value || '').trim();
+    let targetOrder = null;
 
-  const confirmedLoc = customerTable === 'Takeaway' ? '🛍️ Takeaway' : `ጠረጴዛ #${customerTable}`;
-  cart = {};
-  selectedTip = 0;
-  isAddonMode = false;
-  syncNoteInputs('');
-  toggleModal('modal-cart', false);
-  updateFloatingCartBar();
-  const syncRes = await Promise.resolve(saveSharedState());
-  if (!isAnyStaff() && (window._serverSyncAvailable || db) && syncRes && !syncRes.ok) {
-    showToast(syncRes.authBlocked
-      ? '⚠️ ትዕዛዙ ወደ ካሸር አልተላከም! (Firebase Anonymous Sign-in ዝግ ነው)'
-      : syncRes.permDenied
-        ? '⚠️ ትዕዛዙ ወደ ካሸር አልተላከም! (Firebase Rules ጽሁፍን ከልክሏል — permission denied)'
-        : '⚠️ ትዕዛዙ ወደ ካሸር አልተላከም — እንደገና በመላክ ላይ ነን፣ ኢንተርኔት ያረጋግጡ');
-  } else {
-    showToast(`ትዕዛዝዎ (${confirmedLoc}) ለኪችን፣ ባሬስታ እና ካሸር ተልኳል!`);
-  }
-  if (targetOrder && typeof promptGroupDrawOptIn === 'function') {
-    setTimeout(() => promptGroupDrawOptIn(targetOrder), 280);
+    {
+      const subtotal = newItems.reduce((sum, i) => sum + i.price * i.qty, 0);
+      const isTakeaway = customerTable === 'Takeaway';
+      const locTitle = isTakeaway ? '🛍️ Takeaway' : `ጠረጴዛ #${customerTable}`;
+      const guestTag = splitCount > 1 ? ` (${splitCount} ሰው)` : '';
+      const custPhones = typeof getCustPhones === 'function' ? getCustPhones() : [];
+
+      const orderObj = {
+        id: generateUniqueOrderId('ORD'),
+        table: customerTable,
+        guestCount: splitCount,
+        source: isTakeaway ? 'QR Takeaway' : 'QR Scan',
+        status: 'active',
+        items: newItems,
+        pendingItems: [],
+        tip: Number(selectedTip),
+        pendingTip: 0,
+        total: subtotal + Number(selectedTip),
+        note: note,
+        phone: custPhones[0] || getCustPhone(),
+        phones: custPhones,
+        presenceCheckins: [],
+        presenceVerifiedCount: 0,
+        seenKitchen: false,
+        seenBarista: false,
+        createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        createdTs: Date.now(),
+        _needsCloudSend: true
+      };
+      sharedState.orders.unshift(orderObj);
+      targetOrder = orderObj;
+
+      sharedState.alerts.unshift({
+        id: `neword_${Date.now()}`,
+        channel: 'customer',
+        text: `🆕 ${locTitle}${guestTag}: አዲስ ትዕዛዝ (${subtotal + Number(selectedTip)} ETB) ገብቷል!`,
+        seen: false,
+        ts: Date.now(), time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      });
+    }
+
+    if (targetOrder) {
+      markLocalOrderMutation(targetOrder, false);
+      try { localStorage.setItem('darik_last_group_order', targetOrder.id); } catch (e) {}
+    }
+
+    try {
+      localStorage.setItem('darik_last_order', JSON.stringify({
+        items: newItems.map(i => ({ id: i.id, am: i.am, qty: i.qty })),
+        ts: Date.now()
+      }));
+    } catch (e) {}
+
+    const confirmedLoc = customerTable === 'Takeaway' ? '🛍️ Takeaway' : `ጠረጴዛ #${customerTable}`;
+    cart = {};
+    selectedTip = 0;
+    isAddonMode = false;
+    syncNoteInputs('');
+    toggleModal('modal-cart', false);
+    updateFloatingCartBar();
+    watchMyTable(true);
+    const syncRes = await Promise.resolve(saveSharedState());
+    if (!isAnyStaff() && (window._serverSyncAvailable || db) && syncRes && !syncRes.ok) {
+      showToast(syncRes.authBlocked
+        ? '⚠️ ትዕዛዙ ወደ ካሸር አልተላከም! (Firebase Anonymous Sign-in ዝግ ነው)'
+        : syncRes.permDenied
+          ? '⚠️ ትዕዛዙ ወደ ካሸር አልተላከም! (Firebase Rules ጽሁፍን ከልክሏል — permission denied)'
+          : '⚠️ ትዕዛዙ ወደ ካሸር አልተላከም — እንደገና በመላክ ላይ ነን፣ ኢንተርኔት ያረጋግጡ');
+    } else {
+      showToast(`✅ ትዕዛዝዎ (${confirmedLoc}) ለኪችን፣ ባሬስታ እና ካሸር ተልኳል!`);
+    }
+    if (targetOrder && typeof promptGroupDrawOptIn === 'function') {
+      setTimeout(() => promptGroupDrawOptIn(targetOrder), 320);
+    }
+  } finally {
+    _submittingCustomerOrder = false;
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      if (origBtnHtml) submitBtn.innerHTML = origBtnHtml;
+    }
   }
 }
 
@@ -7012,6 +7116,13 @@ async function submitDeliveryOrder() {
       });
       if (!pr.ok) throw new Error('HTTP ' + pr.status);
     } else if (db) {
+      try { await authReadyPromise; } catch (ae) {}
+      if (!authUser) {
+        try {
+          const cred = await firebase.auth().signInAnonymously();
+          authUser = (cred && cred.user) || firebase.auth().currentUser || authUser;
+        } catch (ae) {}
+      }
       await db.ref('payment_proofs/' + id).set({ img: proofImg, ts: Date.now(), phone });
     } else {
       localStorage.setItem('rv_proof_' + id, proofImg);
@@ -7021,8 +7132,11 @@ async function submitDeliveryOrder() {
   markLocalOrderMutation(order, false);
   sharedState.alerts.unshift({ id: `deliv_alt_${Date.now()}`, channel: 'customer', text: `🛵 አዲስ ዲሊቨሪ ${id} (${name} - ${phone}): ${items.filter(i => i.cat !== 'service').map(i => i.qty + 'x ' + i.am).join('، ')} [${address || 'ካርታ'}] 🧾 የክፍያ ማረጋገጫ ተያይዟል — እባክዎ ያረጋግጡ`, seen: false, ts: Date.now(), time: nowTime() });
   localStorage.setItem('darik_my_delivery', id);
+  window._dkSigDirtyOrderId = null;
+  window._dkSigManualOpen = null;
+  window._daAutoSwitchedTrackId = null;
   if (typeof sendWsSubscribe === 'function') sendWsSubscribe();
-  setTimeout(watchMyDelivery, 0);
+  watchMyDelivery(true);
   delivCart = {}; delivLoc = null;
   const syncRes = await Promise.resolve(saveSharedState());
   toggleModal('modal-delivery', false);
@@ -7323,8 +7437,11 @@ function renderTracker() {
     order = (sharedState.orders || []).find(o => o.id === did);
     isDel = !!order;
   }
-  if (!order) { box.classList.add('hidden'); return; }
-  if (isDel && window._dkSigDirtyOrderId === order.id) return;
+  if (!order) {
+    box.classList.add('hidden');
+    if (typeof syncDeliverySigMount === 'function') syncDeliverySigMount('ct-sig-mount', null, 0, 'ct');
+    return;
+  }
 
   const items = (order.items || []).filter(i => i.cat !== 'service');
   const done = items.filter(i => i.ready).length;
@@ -7332,11 +7449,13 @@ function renderTracker() {
   let step, steps, stageHeadline;
 
   if (isDel) {
-    steps = ['ተቀብለናል', 'እየተዘጋጀ', 'በመንገድ ላይ', 'ደርሷል'];
+    steps = ['ተቀብለናል', 'እየተዘጋጀ', 'በመንገድ ላይ', 'ርክክብና ፊርማ'];
     step = { new: 0, preparing: 1, out: 2, delivered: 3 }[order.deliveryStatus || 'new'] ?? 0;
-    if (order.status === 'paid') step = 3;
-    if (step === 0 && items.length && (done > 0 || prepping > 0)) step = 1;
-    stageHeadline = ['ትዕዛዝዎ ተልኳል — ተቀብለናል', 'ምግብዎ እየተዘጋጀ ነው', 'ሹፌር ወደ እርስዎ እየመጣ ነው', 'ዲሊቨሪው ደርሷል!'][step];
+    if (order.status === 'paid' || isDeliveryOrderConfirmed(order)) step = 3;
+    if (step === 0 && (order.paymentStatus === 'verified' || (items.length && (done > 0 || prepping > 0)))) step = 1;
+    stageHeadline = isDeliveryOrderConfirmed(order)
+      ? 'ትዕዛዝዎን ተረክበው ፈርመዋል — እናመሰግናለን!'
+      : ['ትዕዛዝዎ ተልኳል — ካሸር ክፍያውን እያረጋገጠ ነው', 'ክፍያ ተረጋግጧል — ምግብዎ እየተዘጋጀ ነው', 'ሹፌር ወደ እርስዎ እየመጣ ነው — ሲደርስዎ ከታች ይፈርሙ', 'ዲሊቨሪው ደርሷል — እባክዎ ከታች በጣትዎ ፈርመው ያረጋግጡ!'][step];
   } else {
     steps = ['ተልኳል', 'እየተዘጋጀ', 'ዝግጁ ነው', 'ተከፍሏል'];
     step = order.status === 'paid'
@@ -7403,11 +7522,9 @@ function renderTracker() {
         `).join('')}
       </div>
     ` : ''}
-
-    ${isDel && step >= 2 ? renderDeliveryConfirmBlock(order, 'ct') : ''}
   `);
-  if (isDel && step >= 2 && !isDeliveryOrderConfirmed(order)) {
-    setTimeout(() => dkInitSigPad('ct-sig-canvas', order.id), 0);
+  if (typeof syncDeliverySigMount === 'function') {
+    syncDeliverySigMount('ct-sig-mount', isDel ? order : null, step, 'ct');
   }
 }
 
@@ -7602,48 +7719,134 @@ function isDeliveryOrderConfirmed(order) {
 function getLocalDeliveryConf(orderId) {
   try { return JSON.parse(localStorage.getItem('darik_deliv_conf_' + orderId) || 'null'); } catch (e) { return null; }
 }
-function renderDeliveryConfirmBlock(order, prefix) {
-  if (!order) return '';
+window.dkOpenManualSign = function (orderId) {
+  window._dkSigManualOpen = orderId;
+  renderAllViews();
+};
+window.dkStartNewDelivery = function () {
+  window._dkSigDirtyOrderId = null;
+  window._dkSigManualOpen = null;
+  window._daAutoSwitchedTrackId = null;
+  localStorage.removeItem('darik_my_delivery');
+  ['da-sig-mount', 'ct-sig-mount'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) { el.classList.add('hidden'); el.innerHTML = ''; delete el.dataset.sigOrderId; delete el.dataset.sigState; }
+  });
+  if (typeof daSwitchPanel === 'function' && currentTab === 'delivery') daSwitchPanel('menu');
+  else renderAllViews();
+};
+function syncDeliverySigMount(mountId, order, step, prefix) {
+  const mount = document.getElementById(mountId);
+  if (!mount) return;
+  if (!order) {
+    mount.classList.add('hidden');
+    if (mount.dataset.sigOrderId) {
+      mount.innerHTML = '';
+      delete mount.dataset.sigOrderId;
+      delete mount.dataset.sigState;
+    }
+    return;
+  }
   const isEn = typeof currentLang !== 'undefined' && currentLang === 'en';
-  const localConf = getLocalDeliveryConf(order.id);
-  if (order.deliveredConfirmedAt || order.hasDeliverySignature || localConf) {
+  const confirmed = isDeliveryOrderConfirmed(order);
+
+  // State 1: Already confirmed & signed -> show completion receipt + start new order button
+  if (confirmed) {
+    if (mount.dataset.sigOrderId === order.id && mount.dataset.sigState === 'done') {
+      mount.classList.remove('hidden');
+      return;
+    }
+    const localConf = getLocalDeliveryConf(order.id);
     const by = order.deliveredConfirmedBy || (localConf && localConf.by) || order.customerName || (isEn ? 'Customer' : 'ደንበኛ');
     const ts = order.deliveredConfirmedAt || (localConf && localConf.ts) || 0;
     const tStr = ts ? new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-    return `
-      <div class="mt-3 p-4 rounded-2xl bg-[#e9f6ef] border border-emerald-200 space-y-1.5">
-        <p class="text-xs sm:text-sm font-black text-emerald-950">✅ ${isEn ? 'Delivery Received & Signed!' : 'ትዕዛዝዎን ተረክበው ፈርመዋል — እናመሰግናለን!'}</p>
-        <p class="text-[11px] font-bold text-emerald-800">👤 ${escHtml(by)}${tStr ? ' · 🕒 ' + escHtml(tStr) : ''}</p>
+    mount.dataset.sigOrderId = order.id;
+    mount.dataset.sigState = 'done';
+    mount.classList.remove('hidden');
+    mount.innerHTML = `
+      <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm border-2 border-emerald-200 space-y-3">
+        <div class="p-4 rounded-2xl bg-[#e9f6ef] space-y-1.5">
+          <p class="text-sm font-black text-emerald-950">✅ ${isEn ? 'Delivery Received & Signed!' : 'ትዕዛዝዎን በትክክል ተረክበው ፈርመዋል — እናመሰግናለን!'}</p>
+          <p class="text-xs font-bold text-emerald-800">👤 ${escHtml(by)}${tStr ? ' · 🕒 ' + escHtml(tStr) : ''}</p>
+        </div>
+        <button type="button" onclick="dkStartNewDelivery()" class="w-full brand-gradient text-white font-extrabold py-3.5 rounded-2xl text-sm shadow">
+          ➕ ${isEn ? 'Place New Delivery Order' : 'አዲስ ዲሊቨሪ እዘዝ (New Order)'}
+        </button>
       </div>
     `;
+    return;
   }
-  const defName = order.customerName || (document.getElementById('da-name')?.value || '') || '';
-  return `
-    <div id="${prefix}-sig-box" class="mt-3 p-4 rounded-2xl bg-[#fffaf2] border-2 border-amber-300/80 space-y-3">
-      <div>
-        <h4 class="text-xs sm:text-sm font-black text-emerald-950">✍️ ${isEn ? 'Confirm Delivery & Sign on Screen' : 'ትዕዛዙ ደርሶኛል — ማረጋገጫ እና ፊርማ'}</h4>
-        <p class="text-[11px] font-semibold text-emerald-800 mt-0.5">${isEn ? 'Once the driver hands over your order, sign below with your finger and confirm.' : 'ሹፌሩ ትዕዛዝዎን ሲያደርስልዎ ከታች በጣትዎ ፈርመው መረከብዎን ያረጋግጡ።'}</p>
-      </div>
-      <div>
-        <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">${isEn ? 'Receiver Name' : 'የተቀባይ ስም'}</label>
-        <input id="${prefix}-sig-name" type="text" value="${escHtml(defName)}" onfocus="window._dkSigDirtyOrderId='${escHtml(order.id)}'" placeholder="${isEn ? 'Your name' : 'ስምዎን ያስገቡ'}" class="w-full rounded-xl bg-white border border-[#e2cfb0] px-3 py-2 text-xs font-bold text-emerald-950" />
-      </div>
-      <div>
-        <div class="flex items-center justify-between mb-1">
-          <span class="text-[11px] font-extrabold text-emerald-900">✍️ ${isEn ? 'Draw signature below' : 'እዚህ ላይ በጣትዎ ይፈርሙ'}</span>
-          <button type="button" onclick="dkClearSigPad('${prefix}-sig-canvas')" class="text-[11px] font-extrabold text-amber-900 bg-[#f5ede0] hover:bg-[#eadcc8] px-2.5 py-1 rounded-lg">🧹 ${isEn ? 'Clear' : 'አጽዳ'}</button>
+
+  // State 2: Ready for signature (Driver on the way / Delivered / Customer tapped "I received it")
+  const showFullPad = step >= 2 || window._dkSigManualOpen === order.id;
+  if (showFullPad) {
+    // CRITICAL: Never wipe or re-render the mounted signature pad while live updates arrive!
+    if (mount.dataset.sigOrderId === order.id && mount.dataset.sigState === 'pad') {
+      mount.classList.remove('hidden');
+      return;
+    }
+    const defName = order.customerName || (document.getElementById('da-name')?.value || '') || '';
+    mount.dataset.sigOrderId = order.id;
+    mount.dataset.sigState = 'pad';
+    mount.classList.remove('hidden');
+    mount.innerHTML = `
+      <div id="${prefix}-sig-box" class="bg-white rounded-3xl p-4 sm:p-5 shadow-md border-2 border-amber-400 space-y-3.5">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span class="inline-block text-[10px] font-black uppercase tracking-wider bg-amber-100 text-amber-900 px-2.5 py-0.5 rounded-lg mb-1">${isEn ? 'Step 4 · Final Confirmation' : 'ደረጃ 4 · የርክክብ ማረጋገጫ'}</span>
+            <h4 class="text-sm sm:text-base font-black text-emerald-950">✍️ ${isEn ? 'Confirm Delivery & Sign on Screen' : 'ትዕዛዙ ደርሶኛል — ማረጋገጫ እና ፊርማ'}</h4>
+            <p class="text-xs font-semibold text-emerald-800 mt-0.5">${isEn ? 'When the driver hands over your order, sign below with your finger and tap Confirm.' : 'ሹፌሩ ትዕዛዝዎን ሲያደርስልዎ ከታች በጣትዎ ፈርመው "ፊርማዬን ላክ" የሚለውን ይጫኑ።'}</p>
+          </div>
         </div>
-        <div class="relative rounded-2xl bg-white border-2 border-dashed border-[#c8a24a] overflow-hidden">
-          <canvas id="${prefix}-sig-canvas" class="w-full h-36 block cursor-crosshair" style="touch-action:none;"></canvas>
-          <span id="${prefix}-sig-hint" class="pointer-events-none absolute inset-0 flex items-center justify-center text-xs font-bold text-emerald-800/35 select-none">${isEn ? 'Sign here with your finger' : 'እዚህ ላይ በጣትዎ ይፈርሙ'}</span>
+        <div>
+          <label class="block text-xs font-extrabold text-emerald-900 mb-1">${isEn ? 'Receiver Name' : 'የተቀባይ ስም'}</label>
+          <input id="${prefix}-sig-name" type="text" value="${escHtml(defName)}" onfocus="window._dkSigDirtyOrderId='${escHtml(order.id)}'" placeholder="${isEn ? 'Your name' : 'ስምዎን ያስገቡ'}" class="w-full rounded-xl bg-[#fbf6ee] border border-[#e2cfb0] px-3.5 py-2.5 text-sm font-bold text-emerald-950" />
         </div>
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-xs font-extrabold text-emerald-900">✍️ ${isEn ? 'Draw signature below' : 'እዚህ ሳጥን ውስጥ በጣትዎ ይፈርሙ'}</span>
+            <button type="button" onclick="dkClearSigPad('${prefix}-sig-canvas')" class="text-xs font-extrabold text-amber-900 bg-[#f5ede0] hover:bg-[#eadcc8] px-3 py-1 rounded-lg">🧹 ${isEn ? 'Clear' : 'አጽዳ'}</button>
+          </div>
+          <div class="relative rounded-2xl bg-white border-2 border-dashed border-[#c8a24a] overflow-hidden">
+            <canvas id="${prefix}-sig-canvas" class="w-full h-40 block cursor-crosshair" style="touch-action:none;"></canvas>
+            <span id="${prefix}-sig-hint" class="pointer-events-none absolute inset-0 flex items-center justify-center text-xs font-bold text-emerald-800/40 select-none">${isEn ? 'Sign here with your finger' : 'እዚህ ላይ በጣትዎ ይፈርሙ'}</span>
+          </div>
+        </div>
+        <button id="${prefix}-sig-submit" type="button" onclick="dkSubmitDeliveryConfirm('${escHtml(order.id)}', '${prefix}')" class="w-full brand-gradient text-white font-extrabold py-3.5 rounded-2xl text-sm shadow-lg">
+          ✅ ${isEn ? 'Confirm Received & Submit Signature' : 'ትዕዛዙ ደርሶኛል — ፊርማዬን ላክ'}
+        </button>
       </div>
-      <button id="${prefix}-sig-submit" type="button" onclick="dkSubmitDeliveryConfirm('${escHtml(order.id)}', '${prefix}')" class="w-full brand-gradient text-white font-extrabold py-3 rounded-2xl text-xs sm:text-sm shadow">
-        ✅ ${isEn ? 'Confirm Received & Submit Signature' : 'ትዕዛዙ ደርሶኛል — ፊርማዬን ላክ'}
-      </button>
-    </div>
-  `;
+    `;
+    setTimeout(() => dkInitSigPad(prefix + '-sig-canvas', order.id), 30);
+    return;
+  }
+
+  // State 3: Order is received/preparing -> show clear early-confirm button in case driver already arrived
+  if (order.paymentStatus !== 'rejected') {
+    if (mount.dataset.sigOrderId === order.id && mount.dataset.sigState === 'prompt') {
+      mount.classList.remove('hidden');
+      return;
+    }
+    mount.dataset.sigOrderId = order.id;
+    mount.dataset.sigState = 'prompt';
+    mount.classList.remove('hidden');
+    mount.innerHTML = `
+      <div class="bg-white rounded-3xl p-4 shadow-sm border border-[#eadcc8] flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0 flex-1">
+          <p class="text-xs font-black text-emerald-950">📦 ${isEn ? 'Already received your order?' : 'ትዕዛዝዎ ቀድሞ ደርሶዎታል?'}</p>
+          <p class="text-[11px] font-semibold text-emerald-800 mt-0.5">${isEn ? 'Once the rider arrives, tap here to sign and confirm delivery.' : 'ሹፌሩ ትዕዛዝዎን ሲያደርስልዎ እዚህ ተጭነው በስልክዎ ፈርመው ማረጋገጫ መስጠት ይችላሉ።'}</p>
+        </div>
+        <button type="button" onclick="dkOpenManualSign('${escHtml(order.id)}')" class="bg-amber-400 hover:bg-amber-300 text-emerald-950 font-extrabold px-4 py-2.5 rounded-xl text-xs whitespace-nowrap shadow-xs">
+          ✍️ ${isEn ? 'Sign & Confirm' : 'ፈርሜ ልረከብ'}
+        </button>
+      </div>
+    `;
+    return;
+  }
+
+  mount.classList.add('hidden');
 }
+function renderDeliveryConfirmBlock(order, prefix) { return ''; }
 window.dkInitSigPad = function (canvasId, orderId) {
   const c = document.getElementById(canvasId);
   if (!c || c._dkReady) return;
@@ -13102,22 +13305,44 @@ img,video{max-width:100%}
     const trackDot = document.getElementById('da-nav-track-dot');
     const card = document.getElementById('da-tracker-card');
 
-    const isInProgress = !!(order && order.deliveryStatus !== 'delivered' && order.status !== 'paid');
-    if (trackDot) trackDot.classList.toggle('hidden', !isInProgress);
+    const confirmed = order && typeof isDeliveryOrderConfirmed === 'function' && isDeliveryOrderConfirmed(order);
+    const items = order ? (order.items || []).filter(i => i.cat !== 'service') : [];
+    const done = items.filter(i => i.ready).length;
+    const prepping = items.filter(i => !i.ready && i.stage === 'prep').length;
+    let step = 0;
+    if (order) {
+      step = { new: 0, preparing: 1, out: 2, delivered: 3 }[order.deliveryStatus || 'new'] ?? 0;
+      if (order.status === 'paid' || confirmed) step = 3;
+      if (step === 0 && (order.paymentStatus === 'verified' || (items.length && (done > 0 || prepping > 0)))) step = 1;
+    }
+
+    const needsCustomerAction = !!(order && !confirmed);
+    if (trackDot) trackDot.classList.toggle('hidden', !needsCustomerAction);
     if (quickBtn) quickBtn.classList.toggle('hidden', !order);
 
+    // Auto-guide customer to Track & Sign step ONCE when driver goes on the way / arrives
+    if (order && !confirmed && step >= 2 && daPanel === 'menu' && window._daAutoSwitchedTrackId !== order.id) {
+      window._daAutoSwitchedTrackId = order.id;
+      setTimeout(() => { if (daPanel === 'menu') daSwitchPanel('track'); }, 80);
+    }
+
     if (activeStrip) {
-      if (isInProgress && daPanel === 'menu') {
-        const stLabels = { new: '🆕 ትዕዛዝዎ ተቀብለናል', preparing: '👨‍🍳 ምግብዎ እየተዘጋጀ ነው', out: '🛵 ሹፌር ወደ እርስዎ እየመጣ ነው' };
-        const stText = stLabels[order.deliveryStatus || 'new'] || stLabels.new;
+      if (needsCustomerAction && daPanel === 'menu') {
+        const stLabels = [
+          '🆕 ትዕዛዝዎ ተልኳል — ክፍያ እየተረጋገጠ ነው',
+          '👨‍🍳 ምግብዎ እየተዘጋጀ ነው',
+          '🛵 ሹፌር ወደ እርስዎ እየመጣ ነው — ሲደርስዎ ይፈርሙ',
+          '✍️ ዲሊቨሪው ደርሷል — ፈርመው ይረከቡ!'
+        ];
+        const stText = stLabels[step] || stLabels[0];
         activeStrip.classList.remove('hidden');
         setHtml(activeStrip, `
-          <button type="button" onclick="daSwitchPanel('track')" class="w-full bg-[#fdf4df] hover:bg-[#fae9c3] text-emerald-950 rounded-2xl p-3.5 shadow-sm flex items-center justify-between gap-3 text-left transition">
+          <button type="button" onclick="daSwitchPanel('track')" class="w-full ${step >= 2 ? 'bg-amber-100 ring-2 ring-amber-400' : 'bg-[#fdf4df]'} hover:bg-[#fae9c3] text-emerald-950 rounded-2xl p-3.5 shadow-sm flex items-center justify-between gap-3 text-left transition">
             <div class="min-w-0">
-              <p class="text-xs font-black text-amber-900">${stText} · <span class="font-mono">${escHtml(order.id)}</span></p>
-              <p class="text-[11px] font-semibold text-emerald-800 mt-0.5 truncate">${order.driver ? '🛵 ሹፌር: ' + escHtml(order.driver) + (order.driverPlate ? ' · 🚘 ' + escHtml(order.driverPlate) : '') : 'ቀጥታ ሁኔታውን ለማየት እዚህ ይንኩ'}</p>
+              <p class="text-xs font-black text-amber-950">${stText} · <span class="font-mono">${escHtml(order.id)}</span></p>
+              <p class="text-[11px] font-semibold text-emerald-800 mt-0.5 truncate">${order.driver ? '🛵 ሹፌር: ' + escHtml(order.driver) + (order.driverPlate ? ' · 🚘 ' + escHtml(order.driverPlate) : '') : 'ቀጥታ ሁኔታውንና የርክክብ ፊርማውን ለማየት እዚህ ይንኩ'}</p>
             </div>
-            <span class="brand-gradient text-white text-xs font-extrabold px-3 py-1.5 rounded-xl shrink-0">ተከታተል →</span>
+            <span class="brand-gradient text-white text-xs font-extrabold px-3 py-1.5 rounded-xl shrink-0">${step >= 2 ? '✍️ ፈርም →' : 'ተከታተል →'}</span>
           </button>
         `);
       } else {
@@ -13131,23 +13356,20 @@ img,video{max-width:100%}
           <div class="text-center py-8 space-y-3">
             <p class="text-4xl">🛵</p>
             <h3 class="text-base font-black text-emerald-950">${isEn ? 'No active delivery order' : 'በሂደት ላይ ያለ የዲሊቨሪ ትዕዛዝ የለም'}</h3>
-            <p class="text-xs text-emerald-700 max-w-xs mx-auto">${isEn ? 'Place an order from the menu and follow preparation and driver arrival live right here.' : 'ከሜኑ ዲሊቨሪ ሲያዙ የዝግጅቱን እና የሹፌሩን መምጫ ሁኔታ እዚህ በቀጥታ ይከታተላሉ።'}</p>
+            <p class="text-xs text-emerald-700 max-w-xs mx-auto">${isEn ? 'Place an order from the menu and follow preparation and driver arrival live right here.' : 'ከሜኑ ዲሊቨሪ ሲያዙ የዝግጅቱን፣ የሹፌሩን መምጫ እና የርክክብ ፊርማ ሁኔታ እዚህ በቀጥታ ይከታተላሉ።'}</p>
             <button type="button" onclick="daSwitchPanel('menu')" class="brand-gradient text-white text-xs font-extrabold px-5 py-2.5 rounded-xl shadow">${isEn ? 'Order Now' : '🏠 አሁኑኑ እዘዝ'}</button>
           </div>
         `);
-      } else if (window._dkSigDirtyOrderId !== order.id) {
-        const items = (order.items || []).filter(i => i.cat !== 'service');
-        const done = items.filter(i => i.ready).length;
-        const prepping = items.filter(i => !i.ready && i.stage === 'prep').length;
+      } else {
         const steps = isEn
-          ? ['Received', 'Preparing', 'On the Way', 'Delivered']
-          : ['ተቀብለናል', 'እየተዘጋጀ', 'በመንገድ ላይ', 'ደርሷል'];
-        let step = { new: 0, preparing: 1, out: 2, delivered: 3 }[order.deliveryStatus || 'new'] ?? 0;
-        if (order.status === 'paid') step = 3;
-        if (step === 0 && items.length && (done > 0 || prepping > 0)) step = 1;
-        const headlines = isEn
-          ? ['Order received — waiting for confirmation', 'Your order is being prepared fresh', 'Driver is on the way to your address', 'Delivered! Enjoy your Darik Coffee']
-          : ['ትዕዛዝዎ ደርሷል — ተቀብለናል', 'ምግብዎ እና ቡናዎ እየተዘጋጀ ነው', 'ሹፌር ወደ አድራሻዎ እየመጣ ነው', 'ዲሊቨሪው ደርሷል — መልካም ምግብ!'];
+          ? ['Received', 'Preparing', 'On the Way', 'Sign & Confirm']
+          : ['ተቀብለናል', 'እየተዘጋጀ', 'በመንገድ ላይ', 'ርክክብና ፊርማ'];
+        const headlines = confirmed
+          ? [isEn ? 'Delivery completed & signed!' : 'ትዕዛዝዎን ተረክበው ፈርመዋል — መልካም ምግብ!']
+          : (isEn
+            ? ['Order sent — cashier is verifying payment', 'Payment verified — preparing your order fresh', 'Driver is on the way — sign below on arrival', 'Order arrived — please sign below to confirm!']
+            : ['ትዕዛዝዎ ተልኳል — ካሸር ክፍያዎን እያረጋገጠ ነው', 'ክፍያ ተረጋግጧል — ምግብዎ እና ቡናዎ እየተዘጋጀ ነው', 'ሹፌር ወደ አድራሻዎ እየመጣ ነው — ሲደርስዎ ከታች ይፈርሙ', 'ዲሊቨሪው ደርሷል — ከታች በጣትዎ ፈርመው ያረጋግጡ!']);
+        const headline = confirmed ? headlines[0] : (headlines[step] || headlines[0]);
         const orderTs = order.createdTs || Date.now();
         const ageSec = Math.max(0, Math.floor((Date.now() - orderTs) / 1000));
         const pct = Math.round((step / (steps.length - 1)) * 100);
@@ -13161,7 +13383,7 @@ img,video{max-width:100%}
                   <span class="text-base font-black text-emerald-950">🛵 ${escHtml(order.id)}</span>
                   <span class="text-[11px] font-extrabold bg-[#f5ede0] text-emerald-900 px-2.5 py-0.5 rounded-lg tabular-nums">${done}/${items.length} ዝግጁ</span>
                 </div>
-                <p class="text-xs font-bold text-amber-800 mt-0.5">${headlines[step]}</p>
+                <p class="text-xs font-bold text-amber-800 mt-0.5">${headline}</p>
               </div>
               <div class="flex items-center gap-1.5 text-xs font-extrabold bg-[#f5ede0] text-emerald-950 px-3 py-1.5 rounded-xl tabular-nums">
                 <span>⏱</span>
@@ -13169,13 +13391,20 @@ img,video{max-width:100%}
               </div>
             </div>
 
-            <!-- 4-Step Progress Bar -->
-            <div class="space-y-2">
-              <div class="h-2.5 rounded-full bg-[#f3e7d3] overflow-hidden">
-                <div class="h-full brand-gradient rounded-full transition-all duration-500" style="width:${pct}%"></div>
+            <!-- Clear 4-Step Visual Progress Stepper -->
+            <div class="relative pt-1 pb-1">
+              <div class="absolute left-[12.5%] right-[12.5%] top-[18px] h-1 bg-[#f3e7d3] rounded-full overflow-hidden">
+                <div class="h-full brand-gradient transition-all duration-500" style="width:${pct}%"></div>
               </div>
-              <div class="grid grid-cols-4 gap-1 text-center">
-                ${steps.map((lbl, idx) => `<span class="text-[10.5px] font-extrabold ${idx <= step ? 'text-emerald-950' : 'text-emerald-700/50'}">${idx < step ? '✓ ' : (idx === step ? '● ' : '')}${lbl}</span>`).join('')}
+              <div class="relative grid grid-cols-4 gap-1 text-center">
+                ${steps.map((lbl, idx) => `
+                  <div>
+                    <div class="mx-auto w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-black transition ${idx < step || confirmed ? 'bg-emerald-700 text-white shadow-xs' : (idx === step ? 'bg-emerald-950 text-amber-300 ring-4 ring-amber-200/80' : 'bg-[#f5ede0] text-emerald-500')}">
+                      ${idx < step || confirmed ? '✓' : idx + 1}
+                    </div>
+                    <p class="text-[10px] font-extrabold mt-1 leading-tight ${idx <= step ? 'text-emerald-950' : 'text-emerald-700/45'}">${lbl}</p>
+                  </div>
+                `).join('')}
               </div>
             </div>
 
@@ -13199,8 +13428,6 @@ img,video{max-width:100%}
               </div>
             ` : ''}
 
-            ${step >= 2 && typeof renderDeliveryConfirmBlock === 'function' ? renderDeliveryConfirmBlock(order, 'da') : ''}
-
             <div class="rounded-2xl bg-[#fbf6ee] p-3.5 space-y-2">
               <div class="flex justify-between text-xs font-extrabold text-emerald-950">
                 <span>🧾 የትዕዛዝ ዝርዝር</span>
@@ -13216,18 +13443,14 @@ img,video{max-width:100%}
               </div>
               ${order.address ? `<p class="text-[11px] text-emerald-700 border-t border-[#eadcc8] pt-2">📍 ${escHtml(order.address)}</p>` : ''}
             </div>
-
-            ${step >= 3 ? `
-              <button type="button" onclick="window._dkSigDirtyOrderId=null; localStorage.removeItem('darik_my_delivery'); daSwitchPanel('menu');" class="w-full brand-gradient text-white font-extrabold py-3 rounded-2xl text-sm shadow">
-                ➕ አዲስ ዲሊቨሪ እዘዝ (New Order)
-              </button>
-            ` : ''}
           </div>
         `);
-        if (step >= 2 && typeof isDeliveryOrderConfirmed === 'function' && !isDeliveryOrderConfirmed(order)) {
-          setTimeout(() => dkInitSigPad('da-sig-canvas', order.id), 0);
-        }
       }
+    }
+
+    // Mount / sync isolated signature pad below tracker card (never wiped by live updates!)
+    if (typeof syncDeliverySigMount === 'function') {
+      syncDeliverySigMount('da-sig-mount', order, step, 'da');
     }
 
     // Render recent local order history with 1-tap Reorder
@@ -13391,6 +13614,13 @@ img,video{max-width:100%}
           });
           if (!pr.ok) throw new Error('HTTP ' + pr.status);
         } else if (db) {
+          try { await authReadyPromise; } catch (ae) {}
+          if (!authUser) {
+            try {
+              const cred = await firebase.auth().signInAnonymously();
+              authUser = (cred && cred.user) || firebase.auth().currentUser || authUser;
+            } catch (ae) {}
+          }
           await db.ref('payment_proofs/' + id).set({ img: proofImg, ts: Date.now(), phone });
         } else {
           localStorage.setItem('rv_proof_' + id, proofImg);
@@ -13414,9 +13644,12 @@ img,video{max-width:100%}
       });
 
       localStorage.setItem('darik_my_delivery', id);
+      window._dkSigDirtyOrderId = null;
+      window._dkSigManualOpen = null;
+      window._daAutoSwitchedTrackId = null;
       pushHistory(order);
       if (typeof sendWsSubscribe === 'function') sendWsSubscribe();
-      setTimeout(watchMyDelivery, 0);
+      watchMyDelivery(true);
 
       delivCart = {};
       delivLoc = null;

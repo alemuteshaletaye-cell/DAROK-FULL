@@ -1,5 +1,5 @@
 /* Darik Coffee & Darik Delivery Progressive Web App Service Worker (High-Speed SWR) */
-const CACHE_NAME = 'darik-pwa-v6';
+const CACHE_NAME = 'darik-pwa-v7';
 const PRECACHE_URLS = [
   './',
   './delivery.html',
