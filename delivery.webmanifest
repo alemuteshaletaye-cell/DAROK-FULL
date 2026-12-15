@@ -1,9 +1,9 @@
 {
-  "id": "./?role=delivery",
+  "id": "./delivery.html",
   "name": "ዳሪክ ዲሊቨሪ - Darik Delivery",
   "short_name": "Darik Deliv",
   "description": "Order freshly roasted Darik Coffee and Ethiopian breakfast & meals delivered directly to your door.",
-  "start_url": "./?role=delivery",
+  "start_url": "./delivery.html?role=delivery",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait-primary",

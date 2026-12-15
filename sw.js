@@ -1,7 +1,9 @@
-/* Darik Coffee & Darik Delivery Progressive Web App Service Worker */
-const CACHE_NAME = 'darik-pwa-v5';
+/* Darik Coffee & Darik Delivery Progressive Web App Service Worker (High-Speed SWR) */
+const CACHE_NAME = 'darik-pwa-v6';
 const PRECACHE_URLS = [
   './',
+  './delivery.html',
+  './lion-logo.webp',
   './qrcode.js',
   './manifest.webmanifest',
   './delivery.webmanifest',
@@ -50,21 +52,25 @@ self.addEventListener('fetch', (event) => {
 
   const scopeRoot = self.registration.scope;
 
-  // Navigation requests: Network-first, fallback to cached app shell
+  // Navigation requests: Stale-While-Revalidate for instant (<50ms) PWA launch while silently updating
   if (req.mode === 'navigate') {
+    const cacheKeyUrl = new URL(url.pathname, url.origin).href;
     event.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res && res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
-          }
-          return res;
-        })
-        .catch(() =>
-          caches.match(req)
-            .then((hit) => hit || caches.match(scopeRoot))
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(cacheKeyUrl).then((cachedExact) =>
+          (cachedExact ? Promise.resolve(cachedExact) : cache.match(scopeRoot)).then((cached) => {
+            const netFetch = fetch(req)
+              .then((res) => {
+                if (res && res.ok) {
+                  cache.put(cacheKeyUrl, res.clone()).catch(() => {});
+                }
+                return res;
+              })
+              .catch(() => cached);
+            return cached || netFetch;
+          })
         )
+      )
     );
     return;
   }
@@ -79,18 +85,19 @@ self.addEventListener('fetch', (event) => {
 
   if (isCacheableStatic && !url.pathname.endsWith('.mp4')) {
     event.respondWith(
-      caches.match(req).then((cached) => {
-        const netFetch = fetch(req)
-          .then((res) => {
-            if (res && (res.ok || res.type === 'opaque')) {
-              const copy = res.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
-            }
-            return res;
-          })
-          .catch(() => cached);
-        return cached || netFetch;
-      })
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(req).then((cached) => {
+          const netFetch = fetch(req)
+            .then((res) => {
+              if (res && (res.ok || res.type === 'opaque')) {
+                cache.put(req, res.clone()).catch(() => {});
+              }
+              return res;
+            })
+            .catch(() => cached);
+          return cached || netFetch;
+        })
+      )
     );
   }
 });

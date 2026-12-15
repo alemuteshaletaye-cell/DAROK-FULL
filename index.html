@@ -18,7 +18,18 @@
         var p = location.pathname.replace(/\/+$/, '');
         var sp = new URLSearchParams(location.search);
         var r = sp.get('role');
-        var isDel = r === 'delivery' || /\/delivery(\.html)?$/i.test(p);
+        var forceMain = sp.get('app') === 'main';
+        if (forceMain) { try { localStorage.removeItem('darik_pwa_mode'); } catch (e) {} }
+        var isStandalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+        var savedMode = '';
+        try { savedMode = localStorage.getItem('darik_pwa_mode') || ''; } catch (e) {}
+        var isDel = !forceMain && (
+          r === 'delivery' ||
+          /\/delivery(\.html)?$/i.test(p) ||
+          (isStandalone && !r && !sp.has('table') && savedMode === 'delivery')
+        );
+        if (isDel) { try { localStorage.setItem('darik_pwa_mode', 'delivery'); } catch (e) {} }
+        else if (r && r !== 'delivery') { try { if (r !== 'customer') localStorage.removeItem('darik_pwa_mode'); } catch (e) {} }
         var bootRole = isDel ? 'delivery' : (r || (sp.has('table') ? 'customer' : 'default'));
         document.documentElement.dataset.bootRole = bootRole;
         if (isDel) {
@@ -47,6 +58,12 @@
       display: none !important;
     }
     html[data-boot-role="delivery"] #view-customer,
+    html[data-boot-role="delivery"] #view-kitchen,
+    html[data-boot-role="delivery"] #view-barista,
+    html[data-boot-role="delivery"] #view-cashier,
+    html[data-boot-role="delivery"] #view-waiter,
+    html[data-boot-role="delivery"] #view-live,
+    html[data-boot-role="delivery"] #view-stock,
     html[data-boot-role="delivery"] #waiter-widget,
     html[data-boot-role="delivery"] #ap-chip,
     html[data-boot-role="delivery"] #splash,
@@ -65,6 +82,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="preconnect" href="https://darick-a1fb0-default-rtdb.firebaseio.com" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@800&family=Noto+Sans+Ethiopic:wght@400;500;600;700;800&family=Noto+Serif+Ethiopic:wght@600;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Poppins:wght@500;600;700&display=swap" media="print" onload="this.media='all'" />
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@800&family=Noto+Sans+Ethiopic:wght@400;500;600;700;800&family=Noto+Serif+Ethiopic:wght@600;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Poppins:wght@500;600;700&display=swap" /></noscript>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     /* Darik Coffee palette: coffee-brown scale replaces "emerald" so every existing class re-skins */
@@ -75,13 +94,16 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-  <script src="./qrcode.js"></script>
+  <script src="./qrcode.js" defer></script>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Baloo+2:wght@800&family=Noto+Sans+Ethiopic:wght@400;500;600;700;800&family=Noto+Serif+Ethiopic:wght@600;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Poppins:wght@500;600;700&display=swap');
 body {
       font-family: 'Plus Jakarta Sans', 'Noto Sans Ethiopic', sans-serif;
       background-color: #fbf7f0;
       color: #2a1b12;
+    }
+    .dk-mcard, .dk-da-card {
+      content-visibility: auto;
+      contain-intrinsic-size: 230px;
     }
     .brand-gradient {
       background: linear-gradient(135deg, #3a2a20 0%, #1c1410 100%);
@@ -795,285 +817,153 @@ body {
   </div>
 
   <!-- Top Header -->
-  <!-- Splash / Intro screen: Fast-start seamless roaring lion video -> Darik Coffee crest -->
+  <!-- Splash / Intro screen: Instant animated Darik Coffee Lion Emblem -->
   <style id="dk-lion-splash-styles">
     #splash {
-      background: radial-gradient(ellipse 92% 64% at 50% 47%, #dfdfd8 0%, #d9d8d1 52%, #d0cfc7 100%);
-      transition: opacity 0.42s ease;
+      background: radial-gradient(circle at 50% 42%, #fffcf6 0%, #f6ecdb 52%, #ead8bc 100%);
+      transition: opacity 0.36s cubic-bezier(0.22, 1, 0.36, 1);
     }
     #splash.rv-out { opacity: 0; pointer-events: none; }
     .dk-lion-stage {
       position: relative;
-      width: min(100vw, 820px);
-      aspect-ratio: 16 / 9;
+      width: min(72vw, 240px);
+      aspect-ratio: 1 / 1;
       display: flex;
       align-items: center;
       justify-content: center;
-      background: transparent;
       transform: translateZ(0);
     }
-    /* Soft inset studio-edge blend fallback so video edges dissolve into #d9d8d1 on ALL mobile browsers */
-    .dk-lion-stage::after {
+    .dk-lion-halo {
+      position: absolute;
+      inset: 6px;
+      border-radius: 9999px;
+      background: radial-gradient(circle, rgba(200, 162, 74, 0.24) 0%, rgba(200, 162, 74, 0.06) 58%, transparent 74%);
+      animation: dkHaloPulse 2.2s ease-in-out infinite;
+    }
+    .dk-lion-ring {
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+      border: 1.5px solid rgba(168, 115, 51, 0.26);
+      box-shadow: 0 18px 42px -18px rgba(33, 21, 16, 0.28), inset 0 0 0 6px rgba(255, 252, 246, 0.65);
+      animation: dkRingIn 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    .dk-lion-ring::after {
       content: "";
       position: absolute;
       inset: -2px;
-      z-index: 3;
-      pointer-events: none;
-      background:
-        linear-gradient(to bottom, #d9d8d1 0%, rgba(217,216,209,0.82) 7%, rgba(217,216,209,0) 24%, rgba(217,216,209,0) 76%, rgba(217,216,209,0.82) 93%, #d9d8d1 100%),
-        linear-gradient(to right, #d9d8d1 0%, rgba(217,216,209,0.68) 6%, rgba(217,216,209,0) 18%, rgba(217,216,209,0) 82%, rgba(217,216,209,0.68) 94%, #d9d8d1 100%);
+      border-radius: 9999px;
+      border: 2px solid transparent;
+      border-top-color: #c08d4d;
+      border-right-color: rgba(192, 141, 77, 0.45);
+      animation: dkRingSpin 3.6s linear infinite;
     }
-    .dk-video-feather {
+    .dk-lion-medallion {
       position: relative;
       z-index: 2;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
+      width: 82%;
+      height: 82%;
+      border-radius: 9999px;
+      background: #ffffff;
+      box-shadow: 0 14px 32px -12px rgba(33, 21, 16, 0.24);
       display: flex;
       align-items: center;
       justify-content: center;
-      opacity: 0;
-      transition: opacity 0.22s ease;
-      -webkit-mask-image:
-        linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.88) 16%, #000 24%, #000 76%, rgba(0,0,0,0.88) 84%, transparent 100%),
-        linear-gradient(to right, transparent 0%, rgba(0,0,0,0.9) 10%, #000 18%, #000 82%, rgba(0,0,0,0.9) 90%, transparent 100%);
-      -webkit-mask-composite: source-in;
-      mask-image:
-        linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.88) 16%, #000 24%, #000 76%, rgba(0,0,0,0.88) 84%, transparent 100%),
-        linear-gradient(to right, transparent 0%, rgba(0,0,0,0.9) 10%, #000 18%, #000 82%, rgba(0,0,0,0.9) 90%, transparent 100%);
-      mask-composite: intersect;
+      padding: 12%;
+      overflow: hidden;
+      animation: dkCrestIn 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
     }
-    .dk-lion-stage.is-video-ready .dk-video-feather {
-      opacity: 1;
-    }
-    #splash-lion-video {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      display: block;
-      background: #d9d8d1;
-    }
-    .dk-lion-rest {
+    .dk-lion-medallion::after {
+      content: "";
       position: absolute;
-      inset: 0;
-      z-index: 1;
-      transition: opacity 0.22s ease;
-    }
-    .dk-lion-stage.is-video-ready .dk-lion-rest {
-      opacity: 0;
+      inset: -20% -60%;
+      background: linear-gradient(110deg, transparent 36%, rgba(255, 245, 220, 0.68) 50%, transparent 64%);
+      transform: translateX(-110%);
+      animation: dkCrestSheen 1.1s 0.22s ease-out both;
       pointer-events: none;
     }
-    @keyframes rvBar { from { width: 0; } to { width: 100%; } }
-    @keyframes rvLogoIn { from { opacity: 0; transform: scale(.94) translateY(6px); } to { opacity: 1; transform: none; } }
+    .dk-lion-medallion img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+    @keyframes dkCrestIn {
+      from { opacity: 0; transform: scale(0.84) translateY(8px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    @keyframes dkRingIn {
+      from { opacity: 0; transform: scale(0.9); }
+      to { opacity: 1; transform: scale(1); }
+    }
+    @keyframes dkRingSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    @keyframes dkHaloPulse {
+      0%, 100% { transform: scale(0.96); opacity: 0.75; }
+      50% { transform: scale(1.06); opacity: 1; }
+    }
+    @keyframes dkCrestSheen {
+      from { transform: translateX(-115%); }
+      to { transform: translateX(115%); }
+    }
+    @keyframes rvBar { from { width: 0%; } to { width: 100%; } }
+    @keyframes rvLogoIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
     @media (prefers-reduced-motion: reduce) {
-      .dk-video-feather { display: none !important; }
-      #splash-rest-wrap { display: flex !important; opacity: 1 !important; }
-      #splash-progress-fill { width: 100% !important; transition: none !important; }
+      .dk-lion-halo, .dk-lion-ring, .dk-lion-ring::after, .dk-lion-medallion, .dk-lion-medallion::after { animation: none !important; }
+      #splash-progress-fill { width: 100% !important; animation: none !important; }
     }
   </style>
-  <div id="splash" onclick="hideSplash()" class="fixed inset-0 z-[90] flex flex-col items-center justify-center px-0 py-4 sm:p-4 cursor-pointer is-playing">
-    <button type="button" id="splash-sound-btn" onclick="event.stopPropagation(); toggleSplashVideoSound()" aria-label="Sound toggle" class="fixed top-4 right-4 z-[95] w-10 h-10 rounded-full bg-[#211510]/12 hover:bg-[#211510]/22 text-[#211510] flex items-center justify-center text-lg transition">
-      <span id="splash-sound-icon">🔇</span>
-    </button>
-    <div class="relative z-10 flex flex-col items-center text-center max-w-4xl w-full px-2">
-      <div id="splash-lion-stage" class="dk-lion-stage is-playing">
-        <div id="splash-video-wrap" class="dk-video-feather">
-          <video id="splash-lion-video" playsinline webkit-playsinline autoplay muted preload="auto"></video>
-        </div>
-        <div id="splash-rest-wrap" class="dk-lion-rest flex items-center justify-center">
-          <div class="w-48 sm:w-56" style="animation:rvLogoIn 0.6s ease both"><img src="data:image/webp;base64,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" alt="Darik Coffee" class="w-full h-auto" /></div>
+  <div id="splash" onclick="hideSplash()" class="fixed inset-0 z-[90] flex flex-col items-center justify-center p-6 cursor-pointer select-none">
+    <div class="relative z-10 flex flex-col items-center text-center max-w-sm w-full">
+      <div id="splash-lion-stage" class="dk-lion-stage">
+        <div class="dk-lion-halo" aria-hidden="true"></div>
+        <div class="dk-lion-ring" aria-hidden="true"></div>
+        <div class="dk-lion-medallion">
+          <img src="./lion-logo.webp" alt="Darik Coffee" width="199" height="240" fetchpriority="high" decoding="sync" />
         </div>
       </div>
-      <p id="splash-roar-caption" class="mt-2 text-sm font-bold" style="color:#4e2f1b;animation:rvLogoIn 0.5s 0.1s ease both">Darik Coffee • ከ2011 ዓ.ም ጀምሮ</p>
-      <p class="mt-1.5 text-sm font-extrabold text-[#211510]" style="animation:rvLogoIn 0.5s 0.2s ease both">እንኳን ደህና መጡ!</p>
-      <div class="mt-3 w-44 h-1.5 bg-[#211510]/15 rounded-full overflow-hidden"><div id="splash-progress-fill" class="h-full bg-amber-600 transition-[width] duration-150" style="width:0%"></div></div>
-      <p class="mt-2 text-[11px] font-semibold text-[#3f271a]/80">ለመግባት ይንኩ</p>
+      <h2 class="mt-5 text-2xl sm:text-3xl font-extrabold tracking-tight text-[#211510]" style="animation:rvLogoIn 0.42s 0.08s ease both">ዳሪክ ቡና</h2>
+      <p id="splash-roar-caption" class="mt-1 text-xs sm:text-sm font-bold tracking-[0.14em] uppercase text-[#704421]" style="animation:rvLogoIn 0.42s 0.14s ease both">DARIK COFFEE · ከ2011 ዓ.ም</p>
+      <p class="mt-2 text-sm font-extrabold text-[#3f271a]" style="animation:rvLogoIn 0.42s 0.2s ease both">እንኳን ደህና መጡ!</p>
+      <div class="mt-4 w-44 h-1.5 bg-[#211510]/12 rounded-full overflow-hidden">
+        <div id="splash-progress-fill" class="h-full bg-gradient-to-r from-[#8c5a28] via-[#c08d4d] to-[#8c5a28] rounded-full" style="width:0%"></div>
+      </div>
+      <p class="mt-2.5 text-[11px] font-semibold text-[#58351f]/75">ለመግባት ይንኩ</p>
     </div>
   </div>
   <script>
     (function () {
-      var vid = document.getElementById('splash-lion-video');
-      var stageEl = document.getElementById('splash-lion-stage');
-      var wrap = document.getElementById('splash-video-wrap');
-      var rest = document.getElementById('splash-rest-wrap');
       var fill = document.getElementById('splash-progress-fill');
-      var sIcon = document.getElementById('splash-sound-icon');
-      var VIDEO_URL = './gemini_generated_video_a1247d93.mp4';
-      var activePlaySound = false;
-      var loadToken = 0;
-      var readyRevealed = false;
-      var lastVideoTime = 0;
-      var lastProgressAt = 0;
-      var watchdogTimer = null;
-      var hardCapTimer = null;
 
-      function markVideoReady() {
-        if (readyRevealed) return;
-        readyRevealed = true;
-        if (stageEl) stageEl.classList.add('is-video-ready');
-      }
-
-      function resetVideoReveal() {
-        readyRevealed = false;
-        lastVideoTime = 0;
-        lastProgressAt = Date.now();
-        if (stageEl) stageEl.classList.remove('is-video-ready');
-      }
-
-      function stopWatchdog() {
-        if (watchdogTimer) { clearInterval(watchdogTimer); watchdogTimer = null; }
-      }
-
-      function isSplashVisible() {
-        var splashEl = document.getElementById('splash');
-        return !!(splashEl && splashEl.style.display !== 'none' && !splashEl.classList.contains('rv-out'));
-      }
-
-      function showFallbackLogo() {
-        stopWatchdog();
-        resetVideoReveal();
-        if (wrap) wrap.style.display = 'none';
-        if (rest) { rest.style.display = 'flex'; rest.style.opacity = '1'; }
-        if (fill) {
-          fill.style.transition = 'none';
-          fill.style.width = '0%';
-          fill.style.animation = 'rvBar 1.5s linear forwards';
-        }
+      function runLogoSplash(durationMs) {
+        var ms = durationMs || 1150;
         clearTimeout(window._splashTimer);
-        window._splashTimer = setTimeout(function () { window.hideSplash(); }, 1600);
-      }
-
-      function startWatchdog(token) {
-        stopWatchdog();
-        lastProgressAt = Date.now();
-        watchdogTimer = setInterval(function () {
-          if (token !== loadToken || !isSplashVisible()) { stopWatchdog(); return; }
-          if (!vid) { stopWatchdog(); showFallbackLogo(); return; }
-          if (vid.ended) { stopWatchdog(); window.hideSplash(); return; }
-          var now = Date.now();
-          if (vid.currentTime > lastVideoTime + 0.01) {
-            lastVideoTime = vid.currentTime;
-            lastProgressAt = now;
-            if (vid.currentTime > 0.03) markVideoReady();
-            if (vid.duration && isFinite(vid.duration) && vid.currentTime >= vid.duration - 0.12) {
-              stopWatchdog();
-              clearTimeout(window._splashTimer);
-              window._splashTimer = setTimeout(function () { window.hideSplash(); }, 180);
-            }
-            return;
-          }
-          if (now - lastProgressAt > 1800) {
-            if (lastVideoTime > 0.4) { stopWatchdog(); window.hideSplash(); return; }
-            showFallbackLogo();
-          }
-        }, 200);
-      }
-
-      function tryPlayVideo(withSound) {
-        if (!vid) return;
-        vid.muted = !withSound;
-        if (sIcon) sIcon.textContent = vid.muted ? '🔇' : '🔊';
-        var p = vid.play();
-        if (p && typeof p.catch === 'function') {
-          p.catch(function () {
-            if (withSound) {
-              vid.muted = true;
-              if (sIcon) sIcon.textContent = '🔇';
-              var p2 = vid.play();
-              if (p2 && typeof p2.catch === 'function') p2.catch(function () { showFallbackLogo(); });
-            } else {
-              showFallbackLogo();
-            }
-          });
+        if (fill) {
+          fill.style.animation = 'none';
+          fill.style.width = '0%';
+          void fill.offsetWidth;
+          fill.style.animation = 'rvBar ' + ms + 'ms cubic-bezier(0.22, 1, 0.36, 1) forwards';
         }
-      }
-
-      function startSplashVideo(withSound) {
-        if (!vid) { showFallbackLogo(); return; }
-        loadToken += 1;
-        var token = loadToken;
-        activePlaySound = !!withSound;
-        resetVideoReveal();
-        if (wrap) wrap.style.display = 'flex';
-        if (rest) { rest.style.display = 'flex'; rest.style.opacity = ''; }
-        if (fill) { fill.style.animation = 'none'; fill.style.width = '0%'; }
-        vid.loop = false;
-        vid.muted = !activePlaySound;
-        vid.defaultMuted = !activePlaySound;
-        if (sIcon) sIcon.textContent = vid.muted ? '🔇' : '🔊';
-        try {
-          if (!vid.getAttribute('src') || vid.getAttribute('src') !== VIDEO_URL) {
-            vid.src = VIDEO_URL;
-          } else {
-            vid.currentTime = 0;
-          }
-          vid.load();
-        } catch (e) {}
-        tryPlayVideo(activePlaySound);
-        startWatchdog(token);
-      }
-
-      window.toggleSplashVideoSound = function () {
-        if (!vid) return;
-        vid.muted = !vid.muted;
-        if (sIcon) sIcon.textContent = vid.muted ? '🔇' : '🔊';
-        if (vid.paused) tryPlayVideo(!vid.muted);
-      };
-
-      if (vid) {
-        vid.addEventListener('playing', function () { lastProgressAt = Date.now(); markVideoReady(); });
-        vid.addEventListener('loadeddata', function () {
-          if (isSplashVisible() && vid.paused) tryPlayVideo(activePlaySound);
-        });
-        vid.addEventListener('timeupdate', function () {
-          if (vid.currentTime > lastVideoTime + 0.01) {
-            lastVideoTime = vid.currentTime;
-            lastProgressAt = Date.now();
-          }
-          if (vid.currentTime > 0.03) markVideoReady();
-          if (fill && vid.duration && isFinite(vid.duration)) {
-            fill.style.width = Math.min(100, Math.round((vid.currentTime / vid.duration) * 100)) + '%';
-          }
-        });
-        vid.addEventListener('ended', function () {
-          stopWatchdog();
-          if (fill) fill.style.width = '100%';
-          clearTimeout(window._splashTimer);
-          window._splashTimer = setTimeout(function () { window.hideSplash(); }, 200);
-        });
-        vid.addEventListener('error', function () {
-          if (!isSplashVisible()) return;
-          showFallbackLogo();
-        });
+        window._splashTimer = setTimeout(function () { window.hideSplash(); }, ms + 80);
       }
 
       window.replayLionSplash = function () {
         var el = document.getElementById('splash');
-        var stage = document.getElementById('splash-lion-stage');
-        if (!el || !stage) return;
+        if (!el) return;
         clearTimeout(window._splashTimer);
-        clearTimeout(hardCapTimer);
-        stopWatchdog();
-        resetVideoReveal();
         el.style.display = 'flex';
         el.style.opacity = '';
         el.style.pointerEvents = '';
-        el.classList.remove('rv-out', 'is-playing');
-        stage.classList.remove('is-playing');
+        el.classList.remove('rv-out');
         void el.offsetWidth;
-        el.classList.add('is-playing');
-        stage.classList.add('is-playing');
-        hardCapTimer = setTimeout(function () { window.hideSplash(); }, 6800);
-        startSplashVideo(true);
+        runLogoSplash(1350);
       };
 
       window.hideSplash = function () {
         var el = document.getElementById('splash'); if (!el) return;
-        loadToken += 1;
         clearTimeout(window._splashTimer);
-        clearTimeout(hardCapTimer);
-        stopWatchdog();
-        if (vid) { try { vid.pause(); } catch (e) {} }
         try { sessionStorage.setItem('rv_splash', '1'); } catch (e) {}
         el.classList.add('rv-out');
         el.style.opacity = '0';
@@ -1081,18 +971,13 @@ body {
         setTimeout(function () {
           if (el.classList.contains('rv-out')) el.style.display = 'none';
           if (typeof window.cpCustomerTick === 'function') window.cpCustomerTick();
-        }, 380);
+        }, 320);
       };
 
       var splashElRoot = document.getElementById('splash');
       if (splashElRoot) {
-        var dismissFromUser = function (e) {
-          if (e && e.target && e.target.closest && e.target.closest('#splash-sound-btn')) return;
-          window.hideSplash();
-        };
         splashElRoot.addEventListener('pointerdown', function (e) {
-          if (e && e.target && e.target.closest && e.target.closest('#splash-sound-btn')) return;
-          if (e.pointerType && e.pointerType !== 'mouse') dismissFromUser(e);
+          if (e.pointerType && e.pointerType !== 'mouse') window.hideSplash();
         }, { passive: true });
         splashElRoot.addEventListener('keydown', function (e) {
           if (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape') {
@@ -1102,17 +987,15 @@ body {
         });
       }
 
-      var role = new URLSearchParams(location.search).get('role');
-      var isDelivRoute = /\/delivery(\.html)?$/i.test(location.pathname.replace(/\/+$/, '')) || role === 'delivery';
-      var staff = role === 'kitchen' || role === 'barista' || role === 'cashier' || role === 'waiter' || role === 'live' || role === 'stock';
+      var bootRole = document.documentElement.dataset.bootRole || 'default';
+      var staff = bootRole === 'kitchen' || bootRole === 'barista' || bootRole === 'cashier' || bootRole === 'waiter' || bootRole === 'live' || bootRole === 'stock';
+      var isDelivRoute = bootRole === 'delivery';
       var seen = false; try { seen = sessionStorage.getItem('rv_splash') === '1'; } catch (e) {}
       var el = document.getElementById('splash');
       if (staff || isDelivRoute || seen) {
         if (el) el.style.display = 'none';
-        if (vid) { try { vid.pause(); } catch (e) {} }
       } else {
-        hardCapTimer = setTimeout(function () { window.hideSplash(); }, 6500);
-        startSplashVideo(false);
+        runLogoSplash(1150);
       }
     })();
   </script>
@@ -1121,7 +1004,7 @@ body {
       <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
         <!-- Darik Coffee logo -->
         <button type="button" onclick="replayLionSplash()" aria-label="Darik Coffee Logo" class="h-10 w-11 sm:h-12 sm:w-13 rounded-xl bg-white flex items-center justify-center shadow-md overflow-hidden p-1 shrink-0 cursor-pointer hover:scale-105 active:scale-95 transition">
-          <div class="w-full h-full"><img src="data:image/webp;base64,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" alt="Darik Coffee" class="w-full h-full object-contain" /></div>
+          <div class="w-full h-full"><img src="./lion-logo.webp" alt="Darik Coffee" width="48" height="48" class="w-full h-full object-contain" /></div>
         </button>
         <div class="min-w-0">
           <div class="flex items-center gap-2">
@@ -1323,9 +1206,9 @@ body {
           </span>
           <span class="bg-white/15 text-amber-200 text-xs font-extrabold px-3 py-1.5 rounded-xl shrink-0 whitespace-nowrap">እዘዝ →</span>
         </button>
-        <a href="./?role=delivery" class="bg-amber-400 hover:bg-amber-300 text-emerald-950 rounded-2xl px-4 py-3 shadow-sm flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold transition whitespace-nowrap">
-          <span>📲</span>
-          <span>የዲሊቨሪ አፕ አውርድ</span>
+        <a href="./delivery.html?role=delivery" class="bg-amber-400 hover:bg-amber-300 text-emerald-950 rounded-2xl px-4 py-3 shadow-sm flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold transition whitespace-nowrap">
+          <span>🛵</span>
+          <span>የዲሊቨሪ አፕ ክፈት</span>
         </a>
         <a href="tel:0981135201" class="bg-white hover:bg-[#fffdf9] text-emerald-950 rounded-2xl px-4 py-3 shadow-sm flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold transition whitespace-nowrap">
           <span>📞</span>
@@ -2397,8 +2280,8 @@ body {
             <p class="font-extrabold text-xs">📞 በስልክ አብራርተው ለማዘዝ:</p>
             <a href="tel:0981135201" class="text-base font-black text-amber-700 underline block mt-0.5">0981135201 (ይደውሉ)</a>
           </div>
-          <a href="./?role=delivery" class="brand-gradient hover:opacity-95 text-white text-xs font-extrabold px-3.5 py-2 rounded-xl shadow-sm flex items-center gap-1.5 whitespace-nowrap">
-            <span>📲</span><span>የዲሊቨሪ አፕ አውርድ</span>
+          <a href="./delivery.html?role=delivery" class="brand-gradient hover:opacity-95 text-white text-xs font-extrabold px-3.5 py-2 rounded-xl shadow-sm flex items-center gap-1.5 whitespace-nowrap">
+            <span>🛵</span><span>የዲሊቨሪ አፕ ክፈት</span>
           </a>
         </div>
 
@@ -2505,8 +2388,8 @@ body {
           <span>🚀</span><span>በአዲስ ገጽ ክፈትና ጫን (Open &amp; Install App)</span>
         </a>
 
-        <a id="btn-modal-delivery-app" href="./?role=delivery" class="w-full bg-[#211510] hover:bg-[#3f271a] text-amber-300 font-extrabold py-3 px-4 rounded-xl text-sm shadow flex items-center justify-center gap-2 text-center transition">
-          <span>🛵</span><span>የዲሊቨሪ አፕ ብቻ ጫን (Darik Delivery App)</span>
+        <a id="btn-modal-delivery-app" href="./delivery.html?role=delivery" class="w-full bg-[#211510] hover:bg-[#3f271a] text-amber-300 font-extrabold py-3 px-4 rounded-xl text-sm shadow flex items-center justify-center gap-2 text-center transition">
+          <span>🛵</span><span>የዲሊቨሪ አፕ ክፈት / ጫን (Darik Delivery App)</span>
         </a>
 
         <button type="button" id="btn-modal-download-app" onclick="downloadStandaloneApp()" class="w-full bg-amber-400 hover:bg-amber-300 text-emerald-950 font-extrabold py-3 px-4 rounded-xl text-sm shadow flex items-center justify-center gap-2 transition">
@@ -3136,6 +3019,9 @@ function loadCustomerLocalOrders() {
   } catch (e) { return []; }
 }
 
+let _staffTxRunning = false;
+let _staffTxNeedsFollowup = false;
+
 function saveSharedState() {
   sharedState.lastUpdated = Date.now();
   const cleanOrders = (sharedState.orders || []).map(o => ({
@@ -3145,7 +3031,7 @@ function saveSharedState() {
     phones: normalizeArray(o.phones),
     presenceCheckins: normalizeArray(o.presenceCheckins)
   }));
-  const cleanAlerts = applyLocalAckGuards(sharedState.alerts).slice(0, 120);
+  const cleanAlerts = applyLocalAckGuards(sharedState.alerts).slice(0, 60);
   sharedState.alerts = cleanAlerts;
   trackPendingAlerts(cleanAlerts);
   const cleanHidden = sharedState.hiddenItemIds || [];
@@ -3157,7 +3043,7 @@ function saveSharedState() {
     alerts: cleanAlerts,
     hiddenItemIds: cleanHidden,
     houseSpecial: sharedState.houseSpecial || DEFAULT_HOUSE_SPECIAL,
-    ratings: normalizeArray(sharedState.ratings),
+    ratings: normalizeArray(sharedState.ratings).slice(0, 120),
     itemImages: sharedState.itemImages || {},
     pins: sharedState.pins || {},
     deliveryFee: getDeliveryFee(),
@@ -3240,68 +3126,95 @@ function saveSharedState() {
       try { localStorage.setItem('darik_cafe_shared_v1', JSON.stringify(payload)); } catch (e) {}
       cleanOrders.forEach(o => { if (o && o.id) seenOrderIds.add(o.id); });
       cleanAlerts.forEach(a => { if (a && a.id) seenAlertIds.add(a.id); });
-      const out = JSON.parse(JSON.stringify(isStaffUser(authUser)
-        ? { orders: payload.orders, alerts: payload.alerts, ratings: payload.ratings, hiddenItemIds: payload.hiddenItemIds, houseSpecial: payload.houseSpecial, itemImages: payload.itemImages, deliveryFee: payload.deliveryFee, extraPrices: payload.extraPrices, paymentAccounts: payload.paymentAccounts, waiters: payload.waiters, lastUpdated: payload.lastUpdated }
-        : { orders: payload.orders, alerts: payload.alerts, ratings: payload.ratings, waiters: payload.waiters, lastUpdated: payload.lastUpdated }));
 
-      _staffTxChain = _staffTxChain.catch(() => {}).then(() => dbRef.transaction(cur => {
-        cur = (cur && typeof cur === 'object') ? cur : {};
-        const safeLocalOrders = _staffRemoteReady
-          ? out.orders
-          : out.orders.filter(o => o && o.id && _localOrderMutations.has(o.id));
-        const mergedOrders = typeof mergeOrders === 'function' ? mergeOrders(cur.orders, safeLocalOrders) : safeLocalOrders;
+      const buildOutPayload = () => {
+        const curOrders = (sharedState.orders || []).map(o => ({
+          ...o,
+          items: normalizeArray(o.items),
+          pendingItems: normalizeArray(o.pendingItems),
+          phones: normalizeArray(o.phones),
+          presenceCheckins: normalizeArray(o.presenceCheckins)
+        }));
+        const curAlerts = applyLocalAckGuards(sharedState.alerts).slice(0, 60);
+        const curRatings = normalizeArray(sharedState.ratings).slice(0, 120);
+        const curWaiters = [...new Set(normalizeArray(sharedState.waiters).map(w => String(w || '').trim()).filter(Boolean))];
+        return JSON.parse(JSON.stringify(isStaffUser(authUser)
+          ? { orders: curOrders, alerts: curAlerts, ratings: curRatings, hiddenItemIds: sharedState.hiddenItemIds || [], houseSpecial: sharedState.houseSpecial || DEFAULT_HOUSE_SPECIAL, itemImages: sharedState.itemImages || {}, deliveryFee: getDeliveryFee(), extraPrices: sharedState.extraPrices || {}, paymentAccounts: getPaymentAccounts(), waiters: curWaiters, lastUpdated: Date.now() }
+          : { orders: curOrders, alerts: curAlerts, ratings: curRatings, waiters: curWaiters, lastUpdated: Date.now() }));
+      };
 
-        const alertMap = new Map();
-        normalizeArray(cur.alerts).forEach(a => {
-          if (a && a.id) alertMap.set(a.id, { ...a, seen: !!(a.seen || isAlertLocallyAcked(a)) });
+      const runTx = () => {
+        _staffTxRunning = true;
+        _staffTxNeedsFollowup = false;
+        const out = buildOutPayload();
+        return dbRef.transaction(cur => {
+          cur = (cur && typeof cur === 'object') ? cur : {};
+          const safeLocalOrders = _staffRemoteReady
+            ? out.orders
+            : out.orders.filter(o => o && o.id && _localOrderMutations.has(o.id));
+          const mergedOrders = typeof mergeOrders === 'function' ? mergeOrders(cur.orders, safeLocalOrders) : safeLocalOrders;
+
+          const alertMap = new Map();
+          normalizeArray(cur.alerts).forEach(a => {
+            if (a && a.id) alertMap.set(a.id, { ...a, seen: !!(a.seen || isAlertLocallyAcked(a)) });
+          });
+          normalizeArray(out.alerts).forEach(a => {
+            if (!a || !a.id) return;
+            const prev = alertMap.get(a.id);
+            const acked = !!(prev && prev.seen) || !!a.seen || isAlertLocallyAcked(a);
+            alertMap.set(a.id, prev ? { ...prev, ...a, seen: acked } : { ...a, seen: acked });
+          });
+          const mergedAlerts = Array.from(alertMap.values())
+            .sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0))
+            .slice(0, 60);
+
+          const ratingMap = new Map();
+          normalizeArray(cur.ratings).forEach(r => { if (r && r.id) ratingMap.set(r.id, { ...r }); });
+          normalizeArray(out.ratings).forEach(r => {
+            if (!r || !r.id) return;
+            const prev = ratingMap.get(r.id);
+            ratingMap.set(r.id, prev ? { ...prev, ...r, comment: r.comment || prev.comment || '' } : { ...r });
+          });
+          const mergedRatings = Array.from(ratingMap.values())
+            .sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0))
+            .slice(0, 120);
+
+          const mergedWaiters = [...new Set([...normalizeArray(cur.waiters), ...normalizeArray(out.waiters)].map(w => String(w || '').trim()).filter(Boolean))];
+          const nextState = {
+            ...cur,
+            orders: mergedOrders,
+            alerts: mergedAlerts,
+            ratings: mergedRatings,
+            waiters: mergedWaiters,
+            lastUpdated: Math.max(Number(cur.lastUpdated) || 0, Number(out.lastUpdated) || Date.now())
+          };
+
+          if (isStaffUser(authUser)) {
+            nextState.hiddenItemIds = out.hiddenItemIds;
+            nextState.houseSpecial = out.houseSpecial;
+            nextState.itemImages = out.itemImages;
+            nextState.deliveryFee = out.deliveryFee;
+            nextState.extraPrices = out.extraPrices;
+            nextState.paymentAccounts = out.paymentAccounts;
+          }
+          return nextState;
+        }).then(() => {
+          publishMirrors();
+          if (_staffTxNeedsFollowup) return runTx();
+          _staffTxRunning = false;
+          return { ok: true };
+        }).catch(err => {
+          _staffTxRunning = false;
+          console.error('Firebase atomic write error:', err);
+          return { ok: false, error: err && err.message };
         });
-        normalizeArray(out.alerts).forEach(a => {
-          if (!a || !a.id) return;
-          const prev = alertMap.get(a.id);
-          const acked = !!(prev && prev.seen) || !!a.seen || isAlertLocallyAcked(a);
-          alertMap.set(a.id, prev ? { ...prev, ...a, seen: acked } : { ...a, seen: acked });
-        });
-        const mergedAlerts = Array.from(alertMap.values())
-          .sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0))
-          .slice(0, 120);
+      };
 
-        const ratingMap = new Map();
-        normalizeArray(cur.ratings).forEach(r => { if (r && r.id) ratingMap.set(r.id, { ...r }); });
-        normalizeArray(out.ratings).forEach(r => {
-          if (!r || !r.id) return;
-          const prev = ratingMap.get(r.id);
-          ratingMap.set(r.id, prev ? { ...prev, ...r, comment: r.comment || prev.comment || '' } : { ...r });
-        });
-        const mergedRatings = Array.from(ratingMap.values())
-          .sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0))
-          .slice(0, 200);
-
-        const mergedWaiters = [...new Set([...normalizeArray(cur.waiters), ...normalizeArray(out.waiters)].map(w => String(w || '').trim()).filter(Boolean))];
-        const nextState = {
-          ...cur,
-          orders: mergedOrders,
-          alerts: mergedAlerts,
-          ratings: mergedRatings,
-          waiters: mergedWaiters,
-          lastUpdated: Math.max(Number(cur.lastUpdated) || 0, Number(out.lastUpdated) || Date.now())
-        };
-
-        if (isStaffUser(authUser)) {
-          nextState.hiddenItemIds = out.hiddenItemIds;
-          nextState.houseSpecial = out.houseSpecial;
-          nextState.itemImages = out.itemImages;
-          nextState.deliveryFee = out.deliveryFee;
-          nextState.extraPrices = out.extraPrices;
-          nextState.paymentAccounts = out.paymentAccounts;
-        }
-        return nextState;
-      })).then(() => {
-        publishMirrors();
-        return { ok: true };
-      }).catch(err => {
-        console.error('Firebase atomic write error:', err);
-        return { ok: false, error: err && err.message };
-      });
+      if (_staffTxRunning) {
+        _staffTxNeedsFollowup = true;
+      } else {
+        _staffTxChain = _staffTxChain.catch(() => {}).then(runTx);
+      }
 
       publishMirrors();
       renderAllViews();
@@ -3331,7 +3244,9 @@ function computeIncomingSignature(orders, alerts, hidden, ratings, data) {
     return JSON.stringify({
       o: orders.map(o => [
         o.id, o.status, o.table, o.createdTs, o.deliveryStatus || '', o.paymentStatus || '',
-        o.driver || '', o.driverPhone || '', o.tip || 0, o.pendingTip || 0,
+        o.driver || '', o.driverPhone || '', o.driverPlate || '',
+        o.deliveredConfirmedAt || 0, o.deliveredConfirmedBy || '', o.hasDeliverySignature ? 1 : 0,
+        o.tip || 0, o.pendingTip || 0,
         o.seenKitchen ? 1 : 0, o.seenBarista ? 1 : 0, o.note || '', o.drawAllowed ? 1 : 0,
         o.drawTriggered ? 1 : 0, o.drawInviteDismissed ? 1 : 0,
         o.waiterName || '', o.paidBy || '', o.paidTs || 0,
@@ -3514,8 +3429,13 @@ let _syncWs = null, _wsReconnectTimer = null, _wsPingTimer = null, _wsRetryMs = 
 function isDeliveryAppPath() {
   try {
     const p = window.location.pathname.replace(/\/+$/, '');
-    const r = new URLSearchParams(window.location.search).get('role');
-    return /\/delivery(\.html)?$/i.test(p) || r === 'delivery';
+    const sp = new URLSearchParams(window.location.search);
+    const r = sp.get('role');
+    if (sp.get('app') === 'main') return false;
+    if (/\/delivery(\.html)?$/i.test(p) || r === 'delivery') return true;
+    const isStandalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+    if (isStandalone && !r && !sp.has('table') && localStorage.getItem('darik_pwa_mode') === 'delivery') return true;
+    return false;
   } catch (e) { return false; }
 }
 function isForcedCustomerUrl() {
@@ -3895,6 +3815,24 @@ function processIncoming(m) {
       if (d.instantDraw && !o.instantDraw) o.instantDraw = d.instantDraw;
       markLocalOrderMutation(o, false);
     }
+  } else if (m.type === 'delivery_confirm') {
+    const o = d.orderId ? S.orders.find(x => x && x.id === d.orderId) : null;
+    if (o) {
+      o.deliveryStatus = 'delivered';
+      o.deliveredConfirmedAt = Number(d.confirmedAt) || Date.now();
+      o.deliveredConfirmedBy = String(d.confirmedBy || o.customerName || 'ደንበኛ').trim().slice(0, 80);
+      o.hasDeliverySignature = !!d.hasSignature;
+      if (o.status !== 'paid') {
+        o.total = calculateOrderTotals(o).confirmedTotal;
+        o.status = 'paid';
+        o.paidAt = o.paidAt || nowTime();
+        o.paidTs = o.paidTs || Date.now();
+        o.paidBy = o.paidBy || 'ደንበኛ ፊርማ';
+        if (typeof invDeduct === 'function') invDeduct(o);
+      }
+      recordStaffPaidId(o.id);
+      markLocalOrderMutation(o, true);
+    }
   } else if (m.type === 'checkin') {
     return Promise.resolve({ ok: true });
   }
@@ -3907,14 +3845,25 @@ function publishMirrors() {
   if (window._lockedRole === 'live') return; // the read-only live page never writes mirrors
   const upd = {}, live = new Set();
   const slim = i => ({ uid: i.uid, id: i.id, am: i.am, price: i.price, qty: i.qty, ready: !!i.ready, served: !!i.served, stage: i.stage || '', cat: i.cat });
-  const activeOrders = (sharedState.orders || []).filter(o => o && o.status !== 'paid');
+  const nowTs = Date.now();
+  const activeOrders = (sharedState.orders || []).filter(o => {
+    if (!o) return false;
+    if (o.status !== 'paid') return true;
+    // Keep recently delivered Delivery mirrors live for 2 hours so customers can sign/confirm & view receipt
+    if (o.table === '🛵 Delivery') {
+      const refTs = Number(o.deliveredConfirmedAt || o.paidTs || o.createdTs || 0);
+      return refTs > 0 && (nowTs - refTs < 2 * 3600000);
+    }
+    return false;
+  });
   const activeTableSet = new Set();
 
   activeOrders.forEach(o => {
     const isDel = o.table === '🛵 Delivery';
     const tblNum = Number(o.table);
     const path = isDel ? 'delivery_view/' + o.id : (tblNum ? 'table_view/' + tblNum : null);
-    if (!path || (isDel && o.deliveryStatus === 'delivered')) return;
+    if (!path) return;
+    if (!isDel && o.status === 'paid') return;
     if (tblNum) activeTableSet.add(tblNum);
     live.add(path);
     const checkinsSlim = normalizeArray(o.presenceCheckins).map(c => ({ phone: c.phone, deviceId: c.deviceId, ts: c.ts, codeOk: !!c.codeOk }));
@@ -3926,9 +3875,12 @@ function publishMirrors() {
       pendingItems: (o.pendingItems || []).map(slim),
       tip: o.tip || 0,
       pendingTip: o.pendingTip || 0,
+      total: o.total || 0,
       note: o.note || '',
       createdTs: o.createdTs,
       guestCount: o.guestCount || 1,
+      customerName: o.customerName || '',
+      address: o.address || '',
       phone: o.phone || '',
       phones: normalizeArray(o.phones),
       presenceCheckins: checkinsSlim,
@@ -3942,7 +3894,11 @@ function publishMirrors() {
       deliveryStatus: o.deliveryStatus || null,
       paymentStatus: o.paymentStatus || null,
       driver: o.driver || '',
-      driverPhone: o.driverPhone || ''
+      driverPhone: o.driverPhone || '',
+      driverPlate: o.driverPlate || '',
+      deliveredConfirmedAt: o.deliveredConfirmedAt || 0,
+      deliveredConfirmedBy: o.deliveredConfirmedBy || '',
+      hasDeliverySignature: !!o.hasDeliverySignature
     });
     if (pubCache[path] !== v) { pubCache[path] = v; upd[path] = JSON.parse(v); }
   });
@@ -3977,12 +3933,43 @@ function publishMirrors() {
 }
 
 // ---- ደንበኛ: ሜኑ ቅንብር + የራሱ ጠረጴዛ/ዲሊቨሪ ብቻ ----
+function applyPublicConfigData(d, fromCache) {
+  if (!d || typeof d !== 'object') return;
+  sharedState.hiddenItemIds = normalizeArray(d.hiddenItemIds);
+  if (d.houseSpecial) {
+    sharedState.houseSpecial = { ...DEFAULT_HOUSE_SPECIAL, ...d.houseSpecial };
+    const _sj = JSON.stringify({ ...d.houseSpecial, campaigns: undefined });
+    if (!fromCache && window._lastSpJson && window._lastSpJson !== _sj) hasShownInitialSpecial = false;
+    window._lastSpJson = _sj;
+  }
+  sharedState.itemImages = d.itemImages || {};
+  if (d.deliveryFee !== undefined && d.deliveryFee !== null) sharedState.deliveryFee = Number(d.deliveryFee);
+  sharedState.extraPrices = d.extraPrices || {};
+  sharedState.paymentAccounts = (d.paymentAccounts && typeof d.paymentAccounts === 'object')
+    ? { ...DEFAULT_PAYMENT_ACCOUNTS, ...d.paymentAccounts }
+    : { ...DEFAULT_PAYMENT_ACCOUNTS };
+  sharedState.avail = d.avail || {};
+  if (!fromCache && typeof window.cpReceiveRemote === 'function') {
+    window.cpReceiveRemote(d.campaigns !== undefined ? d.campaigns : (d.houseSpecial && d.houseSpecial.campaigns !== undefined ? d.houseSpecial.campaigns : []));
+  }
+  applyExtraPrices();
+  sharedState.hiddenItemIds.forEach(h => { if (cart[h]) delete cart[h]; });
+}
 function startCustomerSync() {
   const preserved = loadCustomerLocalOrders();
   sharedState.orders = preserved;
   sharedState.alerts = [];
   sharedState.ratings = [];
   try { localStorage.removeItem('darik_cafe_shared_v1'); } catch (e) {}
+
+  // Instant menu hydration from local cache before Firebase connects (0ms menu display)
+  try {
+    const cachedCfg = JSON.parse(localStorage.getItem('darik_pub_cfg_v1') || 'null');
+    if (cachedCfg && typeof cachedCfg === 'object') {
+      applyPublicConfigData(cachedCfg, true);
+      renderAllViews();
+    }
+  } catch (e) {}
 
   if (window._serverSyncAvailable) {
     connectSyncWebSocket();
@@ -4002,18 +3989,22 @@ function startCustomerSync() {
   const ref = db.ref('public_config');
   const cb = snap => {
     const d = snap.val(); if (!d) return;
-    sharedState.hiddenItemIds = normalizeArray(d.hiddenItemIds);
-    if (d.houseSpecial) { sharedState.houseSpecial = { ...DEFAULT_HOUSE_SPECIAL, ...d.houseSpecial }; const _sj = JSON.stringify({ ...d.houseSpecial, campaigns: undefined }); if (window._lastSpJson && window._lastSpJson !== _sj) hasShownInitialSpecial = false; window._lastSpJson = _sj; }
-    sharedState.itemImages = d.itemImages || {};
-    if (d.deliveryFee !== undefined && d.deliveryFee !== null) sharedState.deliveryFee = Number(d.deliveryFee);
-    sharedState.extraPrices = d.extraPrices || {};
-    sharedState.paymentAccounts = (d.paymentAccounts && typeof d.paymentAccounts === 'object')
-      ? { ...DEFAULT_PAYMENT_ACCOUNTS, ...d.paymentAccounts }
-      : { ...DEFAULT_PAYMENT_ACCOUNTS };
-    sharedState.avail = d.avail || {};
-    if (typeof window.cpReceiveRemote === 'function') window.cpReceiveRemote(d.campaigns !== undefined ? d.campaigns : (d.houseSpecial && d.houseSpecial.campaigns !== undefined ? d.houseSpecial.campaigns : []));
-    applyExtraPrices();
-    sharedState.hiddenItemIds.forEach(h => { if (cart[h]) delete cart[h]; });
+    applyPublicConfigData(d, false);
+    try {
+      const slimImgs = {};
+      Object.entries(d.itemImages || {}).forEach(([k, v]) => {
+        if (typeof v === 'string' && v.length < 60000) slimImgs[k] = v;
+      });
+      localStorage.setItem('darik_pub_cfg_v1', JSON.stringify({
+        hiddenItemIds: sharedState.hiddenItemIds,
+        houseSpecial: sharedState.houseSpecial,
+        itemImages: slimImgs,
+        deliveryFee: sharedState.deliveryFee,
+        extraPrices: sharedState.extraPrices,
+        paymentAccounts: sharedState.paymentAccounts,
+        avail: sharedState.avail
+      }));
+    } catch (e) {}
     renderAllViews();
     const sp = sharedState.houseSpecial;
     if (!hasShownInitialSpecial && currentTab === 'customer' && sp.active && !isItemHidden(sp.itemId) && !getActiveTableOrder(customerTable)) { hasShownInitialSpecial = true; openSpecialPopup(false); }
@@ -4027,11 +4018,12 @@ function wipeCustomerPhoneMemory(orderId) { // the table was closed: forget this
 }
 function applyMirror(m, matchFn, cacheKey) {
   const local0 = sharedState.orders.find(matchFn);
+  const isDeliveryMirror = (m && m.table === '🛵 Delivery') || (cacheKey && String(cacheKey).startsWith('del_')) || (local0 && local0.table === '🛵 Delivery');
   // an old "closed" marker must not wipe a NEWER order this phone has just placed
-  if (m && (m.clearedAt || m.status === 'paid') && local0 && local0.id !== m.clearedOrderId && (Number(local0.createdTs) || 0) > (Number(m.clearedAt) || 0) + 1000) m = null;
+  if (!isDeliveryMirror && m && (m.clearedAt || m.status === 'paid') && local0 && local0.id !== m.clearedOrderId && (Number(local0.createdTs) || 0) > (Number(m.clearedAt) || 0) + 1000) m = null;
   const sig = JSON.stringify(m || null);
   const local = sharedState.orders.find(matchFn), keep = sharedState.orders.filter(o => !matchFn(o));
-  if (m && (m.clearedAt || m.status === 'paid')) {
+  if (!isDeliveryMirror && m && (m.clearedAt || m.status === 'paid')) {
     if (m.clearedOrderId) recordClearedCustomerOrder(m.clearedOrderId);
     if (local && local.id) { recordClearedCustomerOrder(local.id); wipeCustomerPhoneMemory(local.id); }
     sharedState.orders = keep;
@@ -4070,6 +4062,9 @@ function applyMirror(m, matchFn, cacheKey) {
       if (local.drawTriggered && !m.drawTriggered) m.drawTriggered = true;
       if (local.drawInviteDismissed && !m.drawInviteDismissed) m.drawInviteDismissed = true;
       if (local.instantDraw && !m.instantDraw) m.instantDraw = local.instantDraw;
+      if (local.deliveredConfirmedAt && !m.deliveredConfirmedAt) m.deliveredConfirmedAt = local.deliveredConfirmedAt;
+      if (local.deliveredConfirmedBy && !m.deliveredConfirmedBy) m.deliveredConfirmedBy = local.deliveredConfirmedBy;
+      if (local.hasDeliverySignature && !m.hasDeliverySignature) m.hasDeliverySignature = true;
     }
     sharedState.orders = [...keep, m];
     persistCustomerLocalOrders();
@@ -4562,32 +4557,52 @@ async function fetchArchivedOrders(cutoffTs) {
 }
 
 // ከ cutoffTs ጀምሮ ያሉ ሁሉንም ትዕዛዞች (ዋናው ዝርዝር + ማህደር) ያመጣል
+const LIVE_PAID_AGE_MS = 12 * 3600000;
+const LIVE_PAID_MAX = 150;
 async function getOrdersSince(cutoffTs) {
-  const live = (sharedState.orders || []).filter(o => !o.mergedInto && (o.createdTs || Date.now()) >= cutoffTs);
-  if (cutoffTs >= Date.now() - LIVE_MS) return live;
+  const allLive = (sharedState.orders || []).filter(o => o && !o.mergedInto);
+  const live = allLive.filter(o => (o.createdTs || Date.now()) >= cutoffTs);
+  const livePaid = allLive.filter(o => o.status === 'paid');
+  const oldestLivePaidTs = livePaid.reduce((m, o) => Math.min(m, Number(o.createdTs) || Date.now()), Infinity);
+  const needsArchive = cutoffTs < Date.now() - LIVE_PAID_AGE_MS
+    || livePaid.length >= (LIVE_PAID_MAX - 20)
+    || (oldestLivePaidTs !== Infinity && cutoffTs < oldestLivePaidTs);
+  if (!needsArchive) return live;
   let arch = [];
   try { arch = await fetchArchivedOrders(cutoffTs); } catch (e) { console.error(e); showToast('⚠️ ማህደሩን ማንበብ አልተቻለም'); }
   const seen = new Set(live.map(orderKey));
-  return [...live, ...arch.filter(o => !o.mergedInto && !seen.has(orderKey(o)))];
+  return [...live, ...arch.filter(o => o && !o.mergedInto && !seen.has(orderKey(o)))];
 }
 
-// የቆዩ የተከፈሉ ትዕዛዞችን መጀመሪያ ማህደር ውስጥ ይጽፋል፤ መጻፉ ከተረጋገጠ በኋላ ብቻ ከዋናው ዝርዝር ያስወጣል
+// የቆዩ ወይም ከ150 በላይ የሆኑ የተከፈሉ ትዕዛዞችን መጀመሪያ ማህደር ውስጥ ይጽፋል፤ መጻፉ ከተረጋገጠ በኋላ ብቻ ከዋናው ዝርዝር ያስወጣል
+// ይህ በቀን 1,000+ ደንበኞች ቢኖሩም ሲስተሙ ሳይዘገይ እና ሳይቆራረጥ እንዲሰራ ያደርጋል
 async function archiveOldOrders() {
-  if (archiving || window._serverSyncAvailable || !db || !emailRole(authUser) || Date.now() - lastArchiveTry < 60000) return;
-  const cutoff = Date.now() - LIVE_MS;
-  const old = (sharedState.orders || []).filter(o => o.status === 'paid' && o.createdTs && o.createdTs < cutoff).slice(0, 100);
-  if (!old.length) return;
-  archiving = true; lastArchiveTry = Date.now();
+  if (archiving || window._serverSyncAvailable || !db || !emailRole(authUser) || Date.now() - lastArchiveTry < 30000) return;
+  const now = Date.now();
+  const cutoff = now - LIVE_PAID_AGE_MS;
+  const paidOrders = (sharedState.orders || [])
+    .filter(o => o && o.status === 'paid' && o.createdTs)
+    .sort((a, b) => (Number(b.paidTs || b.createdTs) || 0) - (Number(a.paidTs || a.createdTs) || 0));
+  const old = [];
+  paidOrders.forEach((o, idx) => {
+    const refTs = Number(o.paidTs || o.createdTs || 0);
+    // Keep recently delivered Delivery orders live for 2h for customer signature confirmation
+    if (o.table === '🛵 Delivery' && now - refTs < 2 * 3600000) return;
+    if (idx >= LIVE_PAID_MAX || refTs < cutoff) old.push(o);
+  });
+  const batch = old.slice(0, 150);
+  if (!batch.length) return;
+  archiving = true; lastArchiveTry = now;
   try {
     const upd = {};
-    old.forEach(o => { upd['orders_archive/' + orderKey(o)] = JSON.parse(JSON.stringify({ ...o, archivedAt: Date.now() })); });
+    batch.forEach(o => { upd['orders_archive/' + orderKey(o)] = JSON.parse(JSON.stringify({ ...o, archivedAt: now })); });
     await db.ref().update(upd);
-    const done = new Set(old.map(orderKey));
+    const done = new Set(batch.map(orderKey));
     sharedState.orders = sharedState.orders.filter(o => !done.has(orderKey(o)));
-    sharedState.alerts = (sharedState.alerts || []).filter(a => Number(a.ts || Date.now()) >= cutoff);
+    sharedState.alerts = (sharedState.alerts || []).filter(a => Number(a.ts || now) >= cutoff).slice(0, 60);
     archCache.key = null;
     saveSharedState();
-    console.log(`Archived ${old.length} orders`);
+    console.log(`Archived ${batch.length} orders`);
   } catch (e) { console.error('Archive failed (ዳታ አልተሰረዘም):', e); }
   finally { archiving = false; }
 }
@@ -4720,7 +4735,7 @@ function initRouting() {
 
 function populateRoleUrlsModal() {
   const base = window.location.origin + window.location.pathname;
-  const delivAppUrl = `${base}?role=delivery`;
+  const delivAppUrl = new URL('./delivery.html?role=delivery', window.location.href).href;
   const links = [
     { label: '1. ደንበኛ (Customer Table 1)', url: `${base}?role=customer&table=1` },
     { label: '2. 🛵 የደንበኛ ዲሊቨሪ አፕ (Installable Delivery App)', url: delivAppUrl },
@@ -6334,11 +6349,13 @@ function renderCashierView() {
         return `
           <div class="p-3 rounded-2xl bg-[#f7efe3] flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p class="font-extrabold text-sm text-emerald-950">${o.table === 'Takeaway' ? '🛍️ Takeaway' : (o.table === '🛵 Delivery' ? '🛵 Delivery' : '🪑 ጠረጴዛ #' + o.table)}${o.guestCount > 1 ? ' (' + o.guestCount + ' ሰው)' : ''} • ${o.id} <span class="text-xs font-normal text-emerald-700">(${o.createdAt} • ${o.source}${o.paidBy ? ' • 👤 ' + escHtml(o.paidBy) : ''})</span></p>
+              <p class="font-extrabold text-sm text-emerald-950">${o.table === 'Takeaway' ? '🛍️ Takeaway' : (o.table === '🛵 Delivery' ? '🛵 Delivery' : '🪑 ጠረጴዛ #' + o.table)}${o.guestCount > 1 ? ' (' + o.guestCount + ' ሰው)' : ''} • ${o.id} <span class="text-xs font-normal text-emerald-700">(${o.createdAt} • ${o.source}${o.paidBy ? ' • 👤 ' + escHtml(o.paidBy) : ''}${o.driverPlate ? ' • 🚘 ' + escHtml(o.driverPlate) : ''})</span></p>
               <p class="text-xs text-gray-700">${o.items.map(i => `${i.qty}x ${i.am}`).join(', ')}</p>
+              ${o.deliveredConfirmedAt ? `<p class="text-[11px] font-bold text-emerald-800 mt-0.5">✅ በ ${escHtml(o.deliveredConfirmedBy || 'ደንበኛ')} ተፈርሞ ተረክቧል</p>` : ''}
             </div>
-            <div class="flex items-center gap-1.5">
+            <div class="flex flex-wrap items-center gap-1.5">
               <span class="font-extrabold text-sm text-emerald-950">${totals.combinedTotal} ETB</span>
+              ${o.hasDeliverySignature ? `<button type="button" onclick="viewDeliverySignature('${o.id}')" class="bg-[#fdf4df] hover:bg-amber-200 text-amber-950 text-xs font-extrabold px-2.5 py-1 rounded-lg">✍️ ፊርማ</button>` : ''}
               <button type="button" onclick="printConfirmedOrderPaper('${o.id}', '${o.status === 'paid' ? 'receipt' : 'order'}')" title="ወረቀት አትም" class="bg-white hover:bg-[#f5ede0] text-emerald-950 shadow-sm text-xs font-extrabold px-2.5 py-1 rounded-lg">🖨️</button>
               ${o.status === 'paid'
                 ? `<button onclick="showFiscalReceiptGuide('${o.id}')" class="bg-[#e9f6ef] hover:bg-emerald-200 text-emerald-900 text-xs font-extrabold px-2.5 py-1 rounded-lg">✓ ተከፍሏል (🧾 ደረሰኝ)</button>`
@@ -7303,10 +7320,11 @@ function renderTracker() {
   let order = getActiveTableOrder(customerTable), isDel = false;
   if (!order) {
     const did = localStorage.getItem('darik_my_delivery');
-    order = (sharedState.orders || []).find(o => o.id === did && o.deliveryStatus !== 'delivered');
+    order = (sharedState.orders || []).find(o => o.id === did);
     isDel = !!order;
   }
   if (!order) { box.classList.add('hidden'); return; }
+  if (isDel && window._dkSigDirtyOrderId === order.id) return;
 
   const items = (order.items || []).filter(i => i.cat !== 'service');
   const done = items.filter(i => i.ready).length;
@@ -7316,6 +7334,7 @@ function renderTracker() {
   if (isDel) {
     steps = ['ተቀብለናል', 'እየተዘጋጀ', 'በመንገድ ላይ', 'ደርሷል'];
     step = { new: 0, preparing: 1, out: 2, delivered: 3 }[order.deliveryStatus || 'new'] ?? 0;
+    if (order.status === 'paid') step = 3;
     if (step === 0 && items.length && (done > 0 || prepping > 0)) step = 1;
     stageHeadline = ['ትዕዛዝዎ ተልኳል — ተቀብለናል', 'ምግብዎ እየተዘጋጀ ነው', 'ሹፌር ወደ እርስዎ እየመጣ ነው', 'ዲሊቨሪው ደርሷል!'][step];
   } else {
@@ -7347,7 +7366,15 @@ function renderTracker() {
     </div>
 
     ${isDel && order.paymentStatus && order.paymentStatus !== 'verified' ? `<div class="mb-3 p-3 rounded-2xl text-xs font-bold ${order.paymentStatus === 'rejected' ? 'bg-red-50 text-red-800' : 'bg-[#fdf4df] text-amber-950'}">${order.paymentStatus === 'rejected' ? '❌ ክፍያዎ አልተረጋገጠም። እባክዎ በ ' + escHtml(getPaymentAccounts().telebirrNum || '0981135201') + ' ይደውሉ።' : '⏳ ክፍያዎ እየተረጋገጠ ነው፤ ከተረጋገጠ በኋላ ዝግጅት ይጀምራል።'}</div>` : ''}
-    ${isDel && (order.driver || order.driverPhone) ? `<div class="mb-3 p-3 rounded-2xl bg-[#fdf4df] text-xs font-bold text-emerald-950">🛵 ሹፌር: ${escHtml(order.driver || '')} ${order.driverPhone ? `<a href="tel:${escHtml(order.driverPhone)}" class="ml-2 underline text-emerald-800">📞 ${escHtml(order.driverPhone)}</a>` : ''}</div>` : ''}
+    ${isDel && (order.driver || order.driverPhone || order.driverPlate) ? `
+      <div class="mb-3 p-3 rounded-2xl bg-[#fdf4df] text-xs font-bold text-emerald-950 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <span>🛵 ሹፌር: ${escHtml(order.driver || 'Darik Rider')}</span>
+          ${order.driverPlate ? `<span class="bg-white text-emerald-950 font-mono font-black px-2 py-0.5 rounded-lg border border-amber-300">🚘 ታርጋ: ${escHtml(order.driverPlate)}</span>` : ''}
+        </div>
+        ${order.driverPhone ? `<a href="tel:${escHtml(order.driverPhone)}" class="underline text-emerald-800 font-extrabold">📞 ${escHtml(order.driverPhone)}</a>` : ''}
+      </div>
+    ` : ''}
 
     <!-- Connected Visual Stepper -->
     <div class="relative pt-1 pb-2">
@@ -7376,7 +7403,12 @@ function renderTracker() {
         `).join('')}
       </div>
     ` : ''}
+
+    ${isDel && step >= 2 ? renderDeliveryConfirmBlock(order, 'ct') : ''}
   `);
+  if (isDel && step >= 2 && !isDeliveryOrderConfirmed(order)) {
+    setTimeout(() => dkInitSigPad('ct-sig-canvas', order.id), 0);
+  }
 }
 
 function applyExtraPrices() {
@@ -7431,38 +7463,73 @@ function getDeliveryLocation() {
 function renderDeliveryPanel() {
   const el = document.getElementById('cashier-delivery-panel'); if (!el) return;
   const fi = document.getElementById('delivery-fee-input'); if (fi && document.activeElement !== fi) fi.value = getDeliveryFee();
-  const list = (sharedState.orders || []).filter(o => o.table === '🛵 Delivery' && o.status !== 'paid');
+  const allDeliv = (sharedState.orders || []).filter(o => o && o.table === '🛵 Delivery');
+  const list = allDeliv.filter(o => o.status !== 'paid');
+  const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
+  const completedToday = allDeliv.filter(o => o.status === 'paid' && Number(o.paidTs || o.deliveredConfirmedAt || o.createdTs || 0) >= todayStart.getTime()).slice(0, 12);
+
   const subDelivBadge = document.getElementById('cashier-tab-badge-delivery');
   if (subDelivBadge) {
     if (list.length > 0) { subDelivBadge.textContent = list.length; subDelivBadge.classList.remove('hidden'); }
     else { subDelivBadge.classList.add('hidden'); }
   }
   if (el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
-  if (!list.length) { el.innerHTML = '<p class="text-xs text-gray-500">ዲሊቨሪ ትዕዛዝ የለም</p>'; return; }
   const lab = { new: '🆕 አዲስ', preparing: '👨‍🍳 እየተዘጋጀ', out: '🛵 ወጥቷል' };
-  el.innerHTML = list.map(o => { const ds = o.deliveryStatus || 'new'; const tot = calculateOrderTotals(o).confirmedTotal;
-    const nxt = ds === 'new' ? ['preparing', 'ዝግጅት ጀምር'] : ds === 'preparing' ? ['out', 'ሹፌር ላክ 🛵'] : ['delivered', '✅ ደርሷል እና ተከፍሏል'];
-    return `<div class="p-3.5 rounded-2xl bg-[#f7efe3] text-xs space-y-2">
-      <div class="flex justify-between font-extrabold"><span>${o.id} • ${lab[ds]}</span><span>${tot} ETB</span></div>
-      <p>${(o.items || []).map(i => `${i.qty}x ${escHtml(i.am)}`).join('، ')}</p>
-      <p class="text-gray-600">${escHtml(o.note || '')}</p>
-      ${o.paymentStatus ? `<div class="flex flex-wrap items-center gap-2 p-2.5 rounded-xl ${o.paymentStatus === 'verified' ? 'bg-[#e9f6ef]' : o.paymentStatus === 'rejected' ? 'bg-red-50' : 'bg-[#fdf4df]'}">
-        <span class="font-extrabold">${o.paymentStatus === 'verified' ? '✅ ክፍያ ተረጋግጧል' : o.paymentStatus === 'rejected' ? '❌ ክፍያ አልተረጋገጠም' : '⏳ ክፍያ ማረጋገጫ ይጠብቃል'}</span>
-        <button onclick="viewProof('${o.id}')" class="font-extrabold underline text-emerald-900">🧾 ፎቶ ተመልከት</button>
-        ${o.paymentStatus !== 'verified' ? `<button onclick="setPaymentStatus('${o.id}','verified')" class="bg-emerald-700 text-white font-extrabold px-2.5 py-1 rounded-lg">✅ አረጋግጥ</button>` : ''}
-        ${o.paymentStatus === 'pending' ? `<button onclick="setPaymentStatus('${o.id}','rejected')" class="bg-red-600 text-white font-extrabold px-2.5 py-1 rounded-lg">❌ አልደረሰም</button>` : ''}
-      </div>` : ''}
-      <div class="flex flex-wrap items-center gap-2">
-        ${o.phone ? `<a href="tel:${escHtml(o.phone)}" class="font-bold text-emerald-800 underline">📞 ${escHtml(o.phone)}</a>` : ''}
-        ${o.mapUrl ? `<a href="${o.mapUrl}" target="_blank" rel="noopener" class="font-bold text-emerald-800 underline">📍 ካርታ</a>` : ''}
-        <input value="${escHtml(o.driver || '')}" onchange="setDeliveryDriver('${o.id}', this.value)" placeholder="የሹፌር ስም" class="rounded-xl px-2.5 py-1.5 w-28" />
-        <input value="${escHtml(o.driverPhone || '')}" type="tel" onchange="setDeliveryDriverPhone('${o.id}', this.value)" placeholder="የሹፌር ስልክ" class="rounded-xl px-2.5 py-1.5 w-28" />
-        <button onclick="advanceDelivery('${o.id}','${nxt[0]}')" class="brand-gradient text-white font-extrabold px-3 py-1.5 rounded-xl">${nxt[1]}</button>
-      </div></div>`; }).join('');
+  const activeHtml = !list.length
+    ? '<p class="text-xs text-gray-500">በሂደት ላይ ያለ ዲሊቨሪ ትዕዛዝ የለም</p>'
+    : list.map(o => {
+      const ds = o.deliveryStatus || 'new'; const tot = calculateOrderTotals(o).confirmedTotal;
+      const nxt = ds === 'new' ? ['preparing', 'ዝግጅት ጀምር'] : ds === 'preparing' ? ['out', 'ሹፌር ላክ 🛵'] : ['delivered', '✅ ደርሷል እና ተከፍሏል'];
+      return `<div class="p-3.5 rounded-2xl bg-[#f7efe3] text-xs space-y-2">
+        <div class="flex justify-between font-extrabold"><span>${o.id} • ${lab[ds] || '🛵 ዲሊቨሪ'}</span><span>${tot} ETB</span></div>
+        <p>${(o.items || []).map(i => `${i.qty}x ${escHtml(i.am)}`).join('، ')}</p>
+        <p class="text-gray-600">${escHtml(o.note || '')}</p>
+        ${o.paymentStatus ? `<div class="flex flex-wrap items-center gap-2 p-2.5 rounded-xl ${o.paymentStatus === 'verified' ? 'bg-[#e9f6ef]' : o.paymentStatus === 'rejected' ? 'bg-red-50' : 'bg-[#fdf4df]'}">
+          <span class="font-extrabold">${o.paymentStatus === 'verified' ? '✅ ክፍያ ተረጋግጧል' : o.paymentStatus === 'rejected' ? '❌ ክፍያ አልተረጋገጠም' : '⏳ ክፍያ ማረጋገጫ ይጠብቃል'}</span>
+          <button onclick="viewProof('${o.id}')" class="font-extrabold underline text-emerald-900">🧾 ፎቶ ተመልከት</button>
+          ${o.paymentStatus !== 'verified' ? `<button onclick="setPaymentStatus('${o.id}','verified')" class="bg-emerald-700 text-white font-extrabold px-2.5 py-1 rounded-lg">✅ አረጋግጥ</button>` : ''}
+          ${o.paymentStatus === 'pending' ? `<button onclick="setPaymentStatus('${o.id}','rejected')" class="bg-red-600 text-white font-extrabold px-2.5 py-1 rounded-lg">❌ አልደረሰም</button>` : ''}
+        </div>` : ''}
+        ${(o.deliveredConfirmedAt || o.hasDeliverySignature) ? `<div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#e9f6ef] text-emerald-950">
+          <span class="font-extrabold">✅ በ ${escHtml(o.deliveredConfirmedBy || 'ደንበኛ')} ተፈርሞ ተረክቧል</span>
+          ${o.hasDeliverySignature ? `<button onclick="viewDeliverySignature('${o.id}')" class="bg-white text-emerald-950 font-extrabold px-2.5 py-1 rounded-lg shadow-xs">✍️ ፊርማ ተመልከት</button>` : ''}
+        </div>` : ''}
+        <div class="flex flex-wrap items-center gap-2">
+          ${o.phone ? `<a href="tel:${escHtml(o.phone)}" class="font-bold text-emerald-800 underline">📞 ${escHtml(o.phone)}</a>` : ''}
+          ${o.mapUrl ? `<a href="${o.mapUrl}" target="_blank" rel="noopener" class="font-bold text-emerald-800 underline">📍 ካርታ</a>` : ''}
+          <input value="${escHtml(o.driver || '')}" onchange="setDeliveryDriver('${o.id}', this.value)" placeholder="የሹፌር ስም" class="rounded-xl px-2.5 py-1.5 w-28" />
+          <input value="${escHtml(o.driverPhone || '')}" type="tel" onchange="setDeliveryDriverPhone('${o.id}', this.value)" placeholder="የሹፌር ስልክ" class="rounded-xl px-2.5 py-1.5 w-28" />
+          <input value="${escHtml(o.driverPlate || '')}" onchange="setDeliveryDriverPlate('${o.id}', this.value)" placeholder="🚘 ታርጋ (3-A12345)" class="rounded-xl px-2.5 py-1.5 w-36 font-mono uppercase" />
+          <button onclick="advanceDelivery('${o.id}','${nxt[0]}')" class="brand-gradient text-white font-extrabold px-3 py-1.5 rounded-xl">${nxt[1]}</button>
+        </div></div>`;
+    }).join('');
+
+  const completedHtml = completedToday.length ? `
+    <div class="mt-4 pt-3 border-t border-[#e8dcc8] space-y-2">
+      <p class="text-xs font-black text-emerald-950">✅ ዛሬ የተጠናቀቁ ዲሊቨሪዎች (${completedToday.length})</p>
+      ${completedToday.map(o => {
+        const confTime = o.deliveredConfirmedAt ? new Date(o.deliveredConfirmedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : (o.paidAt || '');
+        return `<div class="p-3 rounded-2xl bg-white border border-[#efe4d2] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="min-w-0">
+            <p class="font-extrabold text-emerald-950">${escHtml(o.id)} · ${calculateOrderTotals(o).confirmedTotal} ETB ${o.driver ? `· 🛵 ${escHtml(o.driver)}` : ''}${o.driverPlate ? ` <span class="font-mono bg-[#f5ede0] px-1.5 py-0.5 rounded-md">🚘 ${escHtml(o.driverPlate)}</span>` : ''}</p>
+            <p class="text-[11px] text-emerald-800 mt-0.5">${o.deliveredConfirmedAt ? `✍️ በ ${escHtml(o.deliveredConfirmedBy || 'ደንበኛ')} ተፈርሞ ተረክቧል (${confTime})` : `✓ በካሸር ተዘግቷል (${confTime})`}</p>
+          </div>
+          <div class="flex items-center gap-1.5">
+            ${o.hasDeliverySignature ? `<button type="button" onclick="viewDeliverySignature('${o.id}')" class="bg-[#fdf4df] hover:bg-amber-200 text-amber-950 font-extrabold px-2.5 py-1 rounded-lg">✍️ ፊርማ ተመልከት</button>` : ''}
+            ${o.hasProof ? `<button type="button" onclick="viewProof('${o.id}')" class="bg-[#f5ede0] hover:bg-[#eadcc8] text-emerald-950 font-extrabold px-2.5 py-1 rounded-lg">🧾 ክፍያ</button>` : ''}
+          </div>
+        </div>`;
+      }).join('')}
+    </div>
+  ` : '';
+
+  el.innerHTML = activeHtml + completedHtml;
 }
-function setDeliveryDriver(id, v) { const o = sharedState.orders.find(x => x.id === id); if (o) { o.driver = v; markLocalOrderMutation(o, o.status === 'paid'); saveSharedState(); } }
+function setDeliveryDriver(id, v) { const o = sharedState.orders.find(x => x.id === id); if (o) { o.driver = v.trim(); markLocalOrderMutation(o, o.status === 'paid'); saveSharedState(); } }
 function setDeliveryDriverPhone(id, v) { const o = sharedState.orders.find(x => x.id === id); if (o) { o.driverPhone = v.trim(); markLocalOrderMutation(o, o.status === 'paid'); saveSharedState(); } }
+function setDeliveryDriverPlate(id, v) { const o = sharedState.orders.find(x => x.id === id); if (o) { o.driverPlate = v.trim().toUpperCase(); markLocalOrderMutation(o, o.status === 'paid'); saveSharedState(); } }
 const proofCache = {};
+const sigCache = {};
 async function viewProof(id) {
   let img = proofCache[id];
   try {
@@ -7483,6 +7550,236 @@ async function viewProof(id) {
   ov.innerHTML = `<img src="${img}" class="max-h-full max-w-full rounded-xl" />`;
   document.body.appendChild(ov);
 }
+async function viewDeliverySignature(id) {
+  let rec = sigCache[id];
+  try {
+    if (!rec) {
+      if (db) {
+        const snap = await db.ref('payment_proofs/' + id + '_sig').once('value');
+        rec = snap.val() || null;
+      }
+      if (!rec) {
+        const localImg = localStorage.getItem('rv_sig_' + id);
+        if (localImg) rec = { img: localImg };
+      }
+      if (rec && rec.img) sigCache[id] = rec;
+    }
+  } catch (e) { console.error(e); }
+  if (!rec || !rec.img) { showToast('⚠️ የደንበኛው ፊርማ ገና አልተገኘም'); return; }
+  const o = (sharedState.orders || []).find(x => x && x.id === id);
+  const name = rec.name || (o && o.deliveredConfirmedBy) || (o && o.customerName) || 'ደንበኛ';
+  const ts = rec.ts || (o && o.deliveredConfirmedAt) || 0;
+  const tsStr = ts ? new Date(ts).toLocaleString() : '';
+  const ov = document.createElement('div');
+  ov.className = 'fixed inset-0 z-[85] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4';
+  ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+  ov.innerHTML = `
+    <div class="bg-white rounded-3xl max-w-md w-full p-5 shadow-2xl space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h3 class="text-base font-black text-emerald-950">✍️ የዲሊቨሪ ርክክብ ፊርማ</h3>
+          <p class="text-xs font-bold text-emerald-700">${escHtml(id)} ${o && o.driverPlate ? '· 🚘 ታርጋ: ' + escHtml(o.driverPlate) : ''}</p>
+        </div>
+        <button type="button" onclick="this.closest('.fixed').remove()" class="w-8 h-8 rounded-full bg-[#f5ede0] text-emerald-950 font-black">✕</button>
+      </div>
+      <div class="rounded-2xl border-2 border-dashed border-[#dcc7a6] bg-[#fffdfa] p-2">
+        <img src="${rec.img}" alt="Customer delivery signature" class="w-full max-h-56 object-contain rounded-xl bg-white" />
+      </div>
+      <div class="text-xs font-bold text-emerald-950 bg-[#f7efe3] rounded-2xl p-3 space-y-1">
+        <p>👤 ተቀባይ: <span class="font-black">${escHtml(name)}</span></p>
+        ${o && o.driver ? `<p>🛵 ሹፌር: ${escHtml(o.driver)} ${o.driverPlate ? '(' + escHtml(o.driverPlate) + ')' : ''}</p>` : ''}
+        ${tsStr ? `<p>🕒 የተረከበበት ሰዓት: ${escHtml(tsStr)}</p>` : ''}
+      </div>
+    </div>
+  `;
+  document.body.appendChild(ov);
+}
+function isDeliveryOrderConfirmed(order) {
+  if (!order) return false;
+  if (order.deliveredConfirmedAt || order.hasDeliverySignature) return true;
+  try { return !!localStorage.getItem('darik_deliv_conf_' + order.id); } catch (e) { return false; }
+}
+function getLocalDeliveryConf(orderId) {
+  try { return JSON.parse(localStorage.getItem('darik_deliv_conf_' + orderId) || 'null'); } catch (e) { return null; }
+}
+function renderDeliveryConfirmBlock(order, prefix) {
+  if (!order) return '';
+  const isEn = typeof currentLang !== 'undefined' && currentLang === 'en';
+  const localConf = getLocalDeliveryConf(order.id);
+  if (order.deliveredConfirmedAt || order.hasDeliverySignature || localConf) {
+    const by = order.deliveredConfirmedBy || (localConf && localConf.by) || order.customerName || (isEn ? 'Customer' : 'ደንበኛ');
+    const ts = order.deliveredConfirmedAt || (localConf && localConf.ts) || 0;
+    const tStr = ts ? new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+    return `
+      <div class="mt-3 p-4 rounded-2xl bg-[#e9f6ef] border border-emerald-200 space-y-1.5">
+        <p class="text-xs sm:text-sm font-black text-emerald-950">✅ ${isEn ? 'Delivery Received & Signed!' : 'ትዕዛዝዎን ተረክበው ፈርመዋል — እናመሰግናለን!'}</p>
+        <p class="text-[11px] font-bold text-emerald-800">👤 ${escHtml(by)}${tStr ? ' · 🕒 ' + escHtml(tStr) : ''}</p>
+      </div>
+    `;
+  }
+  const defName = order.customerName || (document.getElementById('da-name')?.value || '') || '';
+  return `
+    <div id="${prefix}-sig-box" class="mt-3 p-4 rounded-2xl bg-[#fffaf2] border-2 border-amber-300/80 space-y-3">
+      <div>
+        <h4 class="text-xs sm:text-sm font-black text-emerald-950">✍️ ${isEn ? 'Confirm Delivery & Sign on Screen' : 'ትዕዛዙ ደርሶኛል — ማረጋገጫ እና ፊርማ'}</h4>
+        <p class="text-[11px] font-semibold text-emerald-800 mt-0.5">${isEn ? 'Once the driver hands over your order, sign below with your finger and confirm.' : 'ሹፌሩ ትዕዛዝዎን ሲያደርስልዎ ከታች በጣትዎ ፈርመው መረከብዎን ያረጋግጡ።'}</p>
+      </div>
+      <div>
+        <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">${isEn ? 'Receiver Name' : 'የተቀባይ ስም'}</label>
+        <input id="${prefix}-sig-name" type="text" value="${escHtml(defName)}" onfocus="window._dkSigDirtyOrderId='${escHtml(order.id)}'" placeholder="${isEn ? 'Your name' : 'ስምዎን ያስገቡ'}" class="w-full rounded-xl bg-white border border-[#e2cfb0] px-3 py-2 text-xs font-bold text-emerald-950" />
+      </div>
+      <div>
+        <div class="flex items-center justify-between mb-1">
+          <span class="text-[11px] font-extrabold text-emerald-900">✍️ ${isEn ? 'Draw signature below' : 'እዚህ ላይ በጣትዎ ይፈርሙ'}</span>
+          <button type="button" onclick="dkClearSigPad('${prefix}-sig-canvas')" class="text-[11px] font-extrabold text-amber-900 bg-[#f5ede0] hover:bg-[#eadcc8] px-2.5 py-1 rounded-lg">🧹 ${isEn ? 'Clear' : 'አጽዳ'}</button>
+        </div>
+        <div class="relative rounded-2xl bg-white border-2 border-dashed border-[#c8a24a] overflow-hidden">
+          <canvas id="${prefix}-sig-canvas" class="w-full h-36 block cursor-crosshair" style="touch-action:none;"></canvas>
+          <span id="${prefix}-sig-hint" class="pointer-events-none absolute inset-0 flex items-center justify-center text-xs font-bold text-emerald-800/35 select-none">${isEn ? 'Sign here with your finger' : 'እዚህ ላይ በጣትዎ ይፈርሙ'}</span>
+        </div>
+      </div>
+      <button id="${prefix}-sig-submit" type="button" onclick="dkSubmitDeliveryConfirm('${escHtml(order.id)}', '${prefix}')" class="w-full brand-gradient text-white font-extrabold py-3 rounded-2xl text-xs sm:text-sm shadow">
+        ✅ ${isEn ? 'Confirm Received & Submit Signature' : 'ትዕዛዙ ደርሶኛል — ፊርማዬን ላክ'}
+      </button>
+    </div>
+  `;
+}
+window.dkInitSigPad = function (canvasId, orderId) {
+  const c = document.getElementById(canvasId);
+  if (!c || c._dkReady) return;
+  c._dkReady = true;
+  c._hasInk = false;
+  const rect = c.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(260, Math.round(rect.width || 320));
+  const h = Math.max(120, Math.round(rect.height || 144));
+  c.width = w * dpr;
+  c.height = h * dpr;
+  const ctx = c.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = '#211510';
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  let drawing = false, lastX = 0, lastY = 0;
+  const getPt = (e) => {
+    const r = c.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const hideHint = () => {
+    const hint = document.getElementById(canvasId.replace('-canvas', '-hint'));
+    if (hint) hint.style.display = 'none';
+  };
+  c.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { c.setPointerCapture(e.pointerId); } catch (err) {}
+    drawing = true;
+    window._dkSigDirtyOrderId = orderId;
+    const p = getPt(e);
+    lastX = p.x; lastY = p.y;
+    ctx.beginPath();
+    ctx.moveTo(lastX, lastY);
+    ctx.lineTo(lastX + 0.1, lastY + 0.1);
+    ctx.stroke();
+    c._hasInk = true;
+    hideHint();
+  });
+  c.addEventListener('pointermove', (e) => {
+    if (!drawing) return;
+    e.preventDefault();
+    const p = getPt(e);
+    ctx.beginPath();
+    ctx.moveTo(lastX, lastY);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    lastX = p.x; lastY = p.y;
+    c._hasInk = true;
+  });
+  const endDraw = () => { drawing = false; };
+  c.addEventListener('pointerup', endDraw);
+  c.addEventListener('pointercancel', endDraw);
+};
+window.dkClearSigPad = function (canvasId) {
+  const c = document.getElementById(canvasId);
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.restore();
+  c._hasInk = false;
+  const hint = document.getElementById(canvasId.replace('-canvas', '-hint'));
+  if (hint) hint.style.display = '';
+};
+window.dkSubmitDeliveryConfirm = async function (orderId, prefix) {
+  const c = document.getElementById(prefix + '-sig-canvas');
+  const nameEl = document.getElementById(prefix + '-sig-name');
+  const btn = document.getElementById(prefix + '-sig-submit');
+  if (!c || !c._hasInk) {
+    showToast('✍️ እባክዎ መጀመሪያ በጣትዎ ፊርማዎን ያስቀምጡ');
+    return;
+  }
+  const confirmedBy = (nameEl && nameEl.value ? nameEl.value.trim() : '') || 'ደንበኛ';
+  const confirmedAt = Date.now();
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ ፊርማዎ እየተላከ ነው...'; }
+
+  try {
+    // Export compact white-background PNG (max width 460px)
+    const exp = document.createElement('canvas');
+    const maxW = 460;
+    const scale = Math.min(1, maxW / (c.width || 460));
+    exp.width = Math.max(240, Math.round(c.width * scale));
+    exp.height = Math.max(100, Math.round(c.height * scale));
+    const ectx = exp.getContext('2d');
+    ectx.fillStyle = '#ffffff';
+    ectx.fillRect(0, 0, exp.width, exp.height);
+    ectx.drawImage(c, 0, 0, exp.width, exp.height);
+    const sigDataUrl = exp.toDataURL('image/png');
+
+    try { localStorage.setItem('rv_sig_' + orderId, sigDataUrl); } catch (e) {}
+    try { localStorage.setItem('darik_deliv_conf_' + orderId, JSON.stringify({ by: confirmedBy, ts: confirmedAt })); } catch (e) {}
+
+    if (db) {
+      try { await authReadyPromise; } catch (e) {}
+      if (!authUser) {
+        try {
+          const cred = await firebase.auth().signInAnonymously();
+          authUser = (cred && cred.user) || firebase.auth().currentUser || authUser;
+        } catch (e) {}
+      }
+      await db.ref('payment_proofs/' + orderId + '_sig').set({
+        img: sigDataUrl,
+        name: confirmedBy,
+        ts: confirmedAt
+      });
+      await db.ref('incoming').push({
+        type: 'delivery_confirm',
+        data: { orderId, confirmedBy, confirmedAt, hasSignature: true },
+        ts: confirmedAt
+      });
+    }
+
+    const localOrd = (sharedState.orders || []).find(o => o && o.id === orderId);
+    if (localOrd) {
+      localOrd.deliveryStatus = 'delivered';
+      localOrd.deliveredConfirmedAt = confirmedAt;
+      localOrd.deliveredConfirmedBy = confirmedBy;
+      localOrd.hasDeliverySignature = true;
+      persistCustomerLocalOrders();
+    }
+    window._dkSigDirtyOrderId = null;
+    showToast('✅ መረከብዎ እና ፊርማዎ በትክክል ተልኳል — እናመሰግናለን!');
+    renderAllViews();
+  } catch (e) {
+    console.error('Delivery signature submit failed:', e);
+    showToast('⚠️ ኢንተርኔት ያረጋግጡና ደግመው ይሞክሩ');
+    if (btn) { btn.disabled = false; btn.textContent = '✅ ትዕዛዙ ደርሶኛል — ፊርማዬን ላክ'; }
+  }
+};
 function setPaymentStatus(id, st) {
   const o = sharedState.orders.find(x => x.id === id); if (!o) return;
   o.paymentStatus = st; markLocalOrderMutation(o, o.status === 'paid'); saveSharedState();
@@ -7495,7 +7792,13 @@ function advanceDelivery(id, st) {
   const o = sharedState.orders.find(x => x.id === id); if (!o) return;
   if (o.paymentStatus && o.paymentStatus !== 'verified') { showToast('⚠️ መጀመሪያ ክፍያውን ያረጋግጡ'); return; }
   o.deliveryStatus = st;
-  if (st === 'delivered') { o.total = calculateOrderTotals(o).confirmedTotal; o.status = 'paid'; o.paidAt = nowTime(); }
+  if (st === 'delivered') {
+    o.total = calculateOrderTotals(o).confirmedTotal;
+    o.status = 'paid';
+    o.paidAt = o.paidAt || nowTime();
+    o.paidTs = o.paidTs || Date.now();
+    if (typeof invDeduct === 'function') invDeduct(o);
+  }
   markLocalOrderMutation(o, o.status === 'paid');
   saveSharedState();
 }
@@ -9160,48 +9463,462 @@ function invDeduct(o) {
     }
   });
 }
-function stockFilter() {
-  const q = String(window._stockQ || '').trim().toLowerCase(), lowOnly = !!window._stockLow; let shown = 0, total = 0;
-  document.querySelectorAll('#stock-body [data-sname]').forEach(r => { total++; const ok = (!q || r.dataset.sname.includes(q)) && (!lowOnly || r.dataset.low === '1'); r.style.display = ok ? '' : 'none'; if (ok) shown++; });
-  const st = window._stockOpen || {};
-  document.querySelectorAll('#stock-body details[data-g]').forEach(g => { const any = [...g.querySelectorAll('[data-sname]')].some(r => r.style.display !== 'none'); g.style.display = any ? '' : 'none'; if (q || lowOnly) g.open = any; else g.open = !!st[g.dataset.k]; });
-  const c = document.getElementById('stock-search-count'); if (c) c.textContent = (q || lowOnly) ? `${shown} / ${total} ዕቃ ይታያል` : '';
+window._stockTab = window._stockTab || 'items';
+window._stockCat = window._stockCat || 'all';
+window._stockAddOpen = false;
+window._rcSelected = '';
+window._rcQuery = '';
+window._rcDraft = null;
+
+function setStockTab(t) {
+  window._stockTab = ['items', 'buy', 'recipes', 'status'].includes(t) ? t : 'items';
+  window._forceStock = true;
+  renderStock();
 }
+
+function setStockCat(cat) {
+  window._stockCat = cat || 'all';
+  window._forceStock = true;
+  renderStock();
+}
+
+function toggleStockAddDrawer() {
+  window._stockAddOpen = !window._stockAddOpen;
+  window._forceStock = true;
+  renderStock();
+}
+
+function quickBuySubmit() {
+  const id = (document.getElementById('qb-ing') || {}).value;
+  const q = Number((document.getElementById('qb-qty') || {}).value);
+  const amtRaw = (document.getElementById('qb-amt') || {}).value;
+  const amt = Number(amtRaw);
+  const src = (document.getElementById('qb-src') || {}).value || 'cash';
+  const note = ((document.getElementById('qb-note') || {}).value || '').trim();
+  const v = invItems[id];
+  if (!v) return showToast('⚠️ መጀመሪያ ዕቃ ይምረጡ');
+  if (!(q > 0)) return showToast('⚠️ ትክክለኛ ብዛት ያስገቡ');
+  if (amtRaw === '' || !(amt >= 0)) return showToast('⚠️ የከፈሉትን ብር ያስገቡ');
+  const norm = x => { const qx = itQty(x || {}); x.store = qx.store; x.kitchen = qx.kitchen; x.bar = qx.bar; if ('qty' in x) x.qty = null; return x; };
+  requireEmployee(() => {
+    const by = curEmp.name, ts = Date.now();
+    const expRec = { ts, desc: `ግዢ: ${v.name} ${q} ${v.unit}${note ? ' (' + note + ')' : ''}`, amt, by, kind: 'purchase', ing: id, src };
+    const logRec = { ts, ing: id, delta: q, loc: 'store', reason: 'ግዢ ' + note, by };
+    if (window._serverSyncAvailable) {
+      const x = norm({ ...v }); const t = Math.max(0, itTotal(x)), c0 = Number(x.cost) || 0;
+      x.store += q; x.cost = (t + q) > 0 ? (t * c0 + amt) / (t + q) : c0;
+      invItems[id] = x;
+      serverAux('inventory', { action: 'set_item', key: id, data: x });
+      serverAux('inventory', { action: 'log', data: logRec });
+      finState.expenses = finState.expenses || {};
+      finState.expenses['exp_' + ts] = expRec;
+      serverAux('finance', { action: 'expense', key: dayKey(), data: expRec });
+    } else if (db) {
+      db.ref('inventory/items/' + id).transaction(x => { x = x || {}; norm(x); const t = Math.max(0, itTotal(x)), c0 = Number(x.cost) || 0; x.store += q; x.cost = (t + q) > 0 ? (t * c0 + amt) / (t + q) : c0; return x; });
+      db.ref('inventory/log').push(logRec);
+      db.ref('finance/' + dayKey() + '/expenses').push(expRec);
+    }
+    audit('stock_buy', `${v.name} ${q} ${v.unit} ${amt} ETB`);
+    ['qb-qty', 'qb-amt', 'qb-note'].forEach(k => { const inp = document.getElementById(k); if (inp) inp.value = ''; });
+    window._forceStock = true;
+    renderStock();
+    showToast(`✅ ${v.name} (${q} ${v.unit}) ግዢ ተመዝግቧል`);
+  });
+}
+
+function rcEnsureDraft(menuId) {
+  if (!window._rcDraft || window._rcDraft.id !== menuId) {
+    window._rcDraft = { id: menuId, map: { ...(invRecipes[menuId] || {}) } };
+  }
+  return window._rcDraft.map;
+}
+
+function rcSelectItem(menuId) {
+  window._rcSelected = menuId;
+  window._rcDraft = { id: menuId, map: { ...(invRecipes[menuId] || {}) } };
+  window._forceStock = true;
+  renderStock();
+}
+
+function rcUpdateDraftQty(ingId, rawVal) {
+  const menuId = window._rcSelected || (MENU_ITEMS[0] || {}).id;
+  const map = rcEnsureDraft(menuId);
+  const q = Number(rawVal);
+  if (q > 0) map[ingId] = q;
+  else delete map[ingId];
+  const costEl = document.getElementById('rc-live-cost');
+  const profEl = document.getElementById('rc-live-profit');
+  const m = getEffectiveMenuItems(true).find(x => x.id === menuId);
+  if (costEl && m) {
+    const c = Object.entries(map).reduce((a, [k, qty]) => a + (Number(qty) || 0) * ((invItems[k] || {}).cost || 0), 0);
+    costEl.textContent = c.toFixed(1) + ' ETB';
+    if (profEl) profEl.textContent = (m.price - c).toFixed(1) + ' ETB';
+  }
+}
+
+function rcAddIngredient() {
+  const menuId = window._rcSelected || (MENU_ITEMS[0] || {}).id;
+  const sel = document.getElementById('rc-add-ing');
+  const qtyEl = document.getElementById('rc-add-qty');
+  const ingId = sel ? sel.value : '';
+  const q = Number(qtyEl ? qtyEl.value : 0);
+  if (!ingId) return showToast('⚠️ መጀመሪያ ግብዓት ይምረጡ');
+  if (!(q > 0)) return showToast('⚠️ የሚፈጀውን መጠን ያስገቡ (ለምሳሌ 0.2)');
+  const map = rcEnsureDraft(menuId);
+  map[ingId] = q;
+  window._forceStock = true;
+  renderStock();
+}
+
+function rcRemoveIngredient(ingId) {
+  const menuId = window._rcSelected || (MENU_ITEMS[0] || {}).id;
+  const map = rcEnsureDraft(menuId);
+  delete map[ingId];
+  window._forceStock = true;
+  renderStock();
+}
+
+function rcSaveCurrent() {
+  const menuId = (document.getElementById('rc-item') || {}).value || window._rcSelected;
+  if (!menuId) return;
+  invSaveRecipe();
+  setTimeout(() => {
+    window._rcDraft = null;
+    window._forceStock = true;
+    renderStock();
+  }, 120);
+}
+
+function stockFilter() {
+  const q = String(window._stockQ || '').trim().toLowerCase(), lowOnly = !!window._stockLow;
+  let shown = 0, total = 0;
+  document.querySelectorAll('#stock-body [data-sname]').forEach(r => {
+    total++;
+    const ok = (!q || r.dataset.sname.includes(q)) && (!lowOnly || r.dataset.low === '1');
+    r.style.display = ok ? '' : 'none';
+    if (ok) shown++;
+  });
+  document.querySelectorAll('#stock-body [data-scat-group]').forEach(g => {
+    const any = [...g.querySelectorAll('[data-sname]')].some(r => r.style.display !== 'none');
+    g.style.display = any ? '' : 'none';
+  });
+  const c = document.getElementById('stock-search-count');
+  if (c) c.textContent = (q || lowOnly) ? `${shown} / ${total} ዕቃ ይታያል` : '';
+}
+
 function renderStock() {
-  const el = document.getElementById('stock-body'); if (!el) return; const ent = Object.entries(invItems), low = lowStock(), val = ent.reduce((a, [, v]) => a + itTotal(v) * (Number(v.cost) || 0), 0), ex = Object.entries((finState || {}).expenses || {}), exT = ex.reduce((a, [, e]) => a + (Number(e.amt) || 0), 0);
-  const sel = document.getElementById('rc-item') ? document.getElementById('rc-item').value : (MENU_ITEMS[0] || {}).id;
-  const useMap = {}; MENU_ITEMS.forEach(m => Object.keys(invRecipes[m.id] || {}).forEach(k => { (useMap[k] = useMap[k] || []).push(m.am); }));
-  const ING_GROUPS = [['☕ መጠጥ ግብዓት', ['ቡና', 'ሻይ ቅጠል', 'ስኳር', 'ወተት', 'ቸኮሌት', 'ካራሜል', 'ዝንጅብል', 'ሎሚ', 'ፍራፍሬ', 'ሙዝ']], ['🍞 ዱቄት፣ እህልና ዳቦ', ['ዱቄት', 'ጤፍ', 'አጃ', 'ሩዝ', 'ፓስታ', 'ዳቦ', 'እንጀራ', 'ባቄላ', 'ሽሮ']], ['🥩 ስጋ፣ እንቁላልና ቱና', ['ስጋ', 'ዶሮ', 'እንቁላል', 'ቱና']], ['🥬 አትክልት', ['ሽንኩርት', 'ቲማቲም', 'ድንች', 'አትክልት']], ['🧂 ዘይት፣ ቅመምና ቅቤ', ['ዘይት', 'ቅቤ', 'በርበሬ', 'ቺዝ', 'ማዮኔዝ']], ['🥤 የታሸጉ', ['አምቦ ውሃ', 'ውሃ 1L', 'ውሃ 0.5L', 'ለስላሳ መጠጥ', 'ብስኩት']]];
-  const row = ([id, v]) => { const q = itQty(v), tot = itTotal(v), lo = tot <= (Number(v.min) || 0), u = esc(v.unit), open = (window._stockOpen || {})[id];
-    return `<details data-sname="${esc(String(v.name || '')).toLowerCase()}" data-low="${lo ? 1 : 0}" data-k="${id}" ${open ? 'open' : ''} ontoggle="if(!window._stockQ)(window._stockOpen=window._stockOpen||{})[this.dataset.k]=this.open" class="${lo ? 'bg-red-50 ring-1 ring-red-200' : 'bg-[#f7efe3]'} rounded-xl text-xs">
-      <summary class="flex items-center justify-between gap-2 px-3 py-2.5 cursor-pointer list-none"><span class="flex items-center gap-2 min-w-0"><span>${lo ? '🔴' : '🟢'}</span><b class="text-sm truncate">${esc(v.name)}</b></span><span class="flex items-center gap-2 shrink-0"><b class="${lo ? 'text-red-600' : ''}">${tot.toFixed(1)} ${u}</b><button onclick="event.preventDefault();event.stopPropagation();stockOp('buy','${id}')" class="bg-emerald-700 text-white font-bold px-2.5 py-1 rounded-lg">🛒</button><span class="text-gray-400">▾</span></span></summary>
-      <div class="px-3 pb-3"><div class="grid grid-cols-3 gap-1.5 text-center mb-2">${['store', 'kitchen', 'bar'].map(k => `<div class="bg-white/90 rounded-xl p-1.5"><p class="text-[10px] text-emerald-700">${LOC[k]}</p><b class="${q[k] < 0 ? 'text-red-600' : ''}">${q[k].toFixed(1)} ${u}</b></div>`).join('')}</div>
-      <div class="flex flex-wrap gap-1.5 items-center"><button onclick="stockOp('buy','${id}')" class="bg-emerald-700 text-white font-bold px-2.5 py-1.5 rounded-lg">🛒 ግዢ</button><button onclick="stockOp('issue','${id}')" class="bg-[#fdf4df] font-bold px-2.5 py-1.5 rounded-lg">➡️ ወደ ኪችን/ባሬስታ</button><button onclick="stockOp('adj','${id}')" class="bg-white shadow-sm font-bold px-2.5 py-1.5 rounded-lg">✏️ ማስተካከያ</button><button onclick="invDel('${id}')" class="text-red-600 px-2">🗑</button></div>
-      <p class="text-gray-700 mt-1.5">🍽 ለ <b>${(useMap[id] || []).length}</b> ምርቶች ይውላል${(useMap[id] || []).length ? ': ' + esc((useMap[id] || []).slice(0, 8).join('፣')) + ((useMap[id] || []).length > 8 ? ' …' : '') : ''}</p><p class="text-gray-500 mt-1">ዋጋ ≈ ${(Number(v.cost) || 0).toFixed(1)}/${u} • ዝቅተኛ ${v.min || 0}${lo ? ' • <b class="text-red-600">⚠️ አልቋል/ዝቅተኛ</b>' : ''}</p></div></details>`; };
-  const ingGroups = () => { const names = new Set(); const list = []; ING_GROUPS.forEach(([t, ns]) => { const arr = ent.filter(([, v]) => ns.includes(String(v.name || '').trim())); arr.forEach(([, v]) => names.add(v)); list.push([t, arr]); });
-    const rest = ent.filter(([, v]) => !names.has(v)); if (rest.length) list.push(['📦 ሌሎች', rest]); const stt = window._stockOpen || {};
-    const dup = {}; ent.forEach(([, v]) => { const k = String(v.name || '').trim(); dup[k] = (dup[k] || 0) + 1; }); const dups = Object.entries(dup).filter(([, c]) => c > 1);
-    return (dups.length ? `<p class="text-[11px] text-amber-800 bg-[#fdf4df] rounded-xl px-3 py-2 mb-2">⚠️ ተደጋግመው የገቡ ስሞች: ${dups.map(([n, c]) => esc(n) + ' ×' + c).join('፣')} — አንዱን ብቻ ያስቀሩ (🗑)።</p>` : '') +
-      list.filter(([, arr]) => arr.length).map(([t, arr], gi) => { const lowN = arr.filter(([, v]) => itTotal(v) <= (Number(v.min) || 0)).length; arr = [...arr].sort((x, y) => ((itTotal(x[1]) <= (Number(x[1].min) || 0)) ? 0 : 1) - ((itTotal(y[1]) <= (Number(y[1].min) || 0)) ? 0 : 1) || String(x[1].name).localeCompare(String(y[1].name)));
-        const gk = 'ig_' + gi;
-        return `<details data-g="1" data-k="${gk}" ${(stt[gk] || (window._stockQ && 0)) ? 'open' : ''} ontoggle="if(!window._stockQ)(window._stockOpen=window._stockOpen||{})[this.dataset.k]=this.open" class="mb-2"><summary class="flex justify-between items-center px-3 py-2.5 rounded-xl bg-emerald-900 text-white text-xs font-extrabold cursor-pointer list-none"><span>${t}</span><span>${arr.length}${lowN ? ' • 🔴 ' + lowN : ''} ▾</span></summary><div class="space-y-1.5 pt-1.5">${arr.map(row).join('')}</div></details>`; }).join(''); };
-  let _ccIdx = 0;
-  const ccard = (t, body) => { const ck = 'c_' + (++_ccIdx); return `<details data-k="${ck}" ${(window._stockOpen || {})[ck] ? 'open' : ''} ontoggle="(window._stockOpen=window._stockOpen||{})[this.dataset.k]=this.open" class="bg-white rounded-3xl shadow-sm"><summary class="p-4 text-sm font-extrabold text-emerald-950 cursor-pointer list-none flex justify-between items-center">${t}<span class="text-gray-400">▾</span></summary><div class="px-4 pb-4">${body}</div></details>`; };
-  const _h = `<div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${kpi('ዕቃዎች', ent.length)}${kpi('ዝቅተኛ/አልቋል', low.length, low.length)}${kpi('የክምችት ዋጋ', money(val) + ' ETB')}${kpi('የዛሬ ወጪ (ግዢ+ሌላ)', money(exT) + ' ETB')}</div>
-  <div class="bg-[#fdf4df] rounded-2xl p-3.5 text-[11px] text-amber-900 font-bold">መንገዱ፦ 🛒 ግዢ (ወደ መጋዘን፣ ወጪ ይመዘገባል) → ➡️ ወደ ኪችን/ባሬስታ ማውጣት → ሽያጭ ሲዘጋ በአዘገጃጀቱ መጠን ከኪችን/ባሬስታ ይቀንሳል።</div>
-  ${sampleFillCard()}
-  ${availCard()}
-  ${card('📦 ዕቃዎች — በመጋዘን፣ ኪችን እና ባሬስታ', `<div class="flex flex-wrap gap-1.5 mb-2"><input id="stock-search" type="search" value="${esc(window._stockQ || '')}" oninput="window._stockQ=this.value;stockFilter()" placeholder="🔍 ዕቃ ፈልግ (ስም ጻፍ)..." class="flex-1 min-w-[10rem] rounded-xl px-3 py-2 text-xs font-bold"><button onclick="window._stockLow=!window._stockLow;stockFilter();renderStock()" class="px-3 py-2 rounded-xl text-xs font-extrabold ${window._stockLow ? 'bg-red-600 text-white' : 'bg-[#f5ede0] text-emerald-900'}">⚠️ ያለቁ/ዝቅተኛ ብቻ</button></div><p id="stock-search-count" class="text-[11px] text-gray-500 mb-1"></p><div class="space-y-2">${ingGroups() || '<p class="text-xs text-gray-500">ገና ዕቃ የለም — ከታች አዲስ ዕቃ ይጨምሩ፣ ከዚያ 🛒 ግዢ ይመዝግቡ</p>'}</div>
-  <p class="text-xs font-extrabold text-emerald-900 mt-3 mb-1">➕ አዲስ ዕቃ (ለምሳሌ ቡና፣ ወተት፣ እንቁላል)</p><div class="flex flex-wrap gap-1.5"><input id="iv-name" placeholder="ስም" class="flex-1 min-w-[8rem] rounded-xl px-2.5 py-2 text-xs"><input id="iv-unit" placeholder="መለኪያ (kg, L, pcs)" class="w-32 rounded-xl px-2.5 py-2 text-xs"><input id="iv-min" type="number" placeholder="ሲያንስ አስጠንቅቅ" class="w-32 rounded-xl px-2.5 py-2 text-xs"><button onclick="invAdd()" class="brand-gradient text-white text-xs font-extrabold px-4 rounded-xl">+ ጨምር</button></div>`)}
-  ${ccard('💸 ወጪዎች ዛሬ (ግዢ እና ሌሎች)', `<div class="text-xs space-y-0.5 mb-2">${ex.map(([i, e]) => `<p>${e.kind === 'purchase' ? '🛒' : '💸'} ${esc(e.desc)} — <b>${money(e.amt)}</b> ETB <span class="text-gray-500">(${e.src === 'bank' ? '🏦' : '💵'} ${esc(e.by)})</span></p>`).join('') || '<p class="text-gray-500">ዛሬ ወጪ የለም</p>'}</div>
-  <p class="text-xs font-extrabold text-emerald-900 mb-1">ሌላ ወጪ (ኪራይ፣ ደመወዝ፣ መብራት፣ ማጓጓዣ…)</p><div class="flex flex-wrap gap-1.5"><input id="ex-desc2" placeholder="ምን?" class="flex-1 min-w-[8rem] rounded-xl px-2.5 py-2 text-xs"><input id="ex-amt2" type="number" placeholder="ብር" class="w-24 rounded-xl px-2.5 py-2 text-xs"><select id="ex-src2" class="rounded-xl px-2.5 py-2 text-xs"><option value="cash">💵 ካሽ</option><option value="bank">🏦 ባንክ/ቴሌብር</option></select><button onclick="exAdd()" class="brand-gradient text-white text-xs font-extrabold px-4 rounded-xl">+ መዝግብ</button></div>`)}
-  ${ccard('🧪 አዘገጃጀት — አንድ ሽያጭ ምን ያህል ይፈጃል', `<select id="rc-item" onchange="window._forceStock=true;renderStock()" class="w-full rounded-xl px-2.5 py-2 text-xs font-bold mb-2">${MENU_ITEMS.map(m => `<option value="${m.id}" ${m.id === sel ? 'selected' : ''}>${esc(m.am)} (${esc(m.en)})</option>`).join('')}</select>
-  <div class="grid sm:grid-cols-2 gap-1.5">${ent.map(([id, v]) => `<label class="text-[11px] font-bold text-emerald-900 flex items-center gap-2"><span class="w-32 truncate">${esc(v.name)} (${esc(v.unit)})</span><input data-ing="${id}" type="number" step="any" value="${((invRecipes[sel] || {})[id]) || ''}" class="w-24 rounded-lg px-2 py-1"></label>`).join('') || '<p class="text-xs text-gray-500">መጀመሪያ ዕቃ ይጨምሩ</p>'}</div>
-  ${(() => { const r = invRecipes[sel] || {}, m = getEffectiveMenuItems(true).find(x => x.id === sel), c = Object.entries(r).reduce((a, [k, q]) => a + q * ((invItems[k] || {}).cost || 0), 0); return Object.keys(r).length && m ? `<p class="text-[11px] mt-2 text-emerald-800 font-bold">ወጪ ግምት: ${c.toFixed(1)} ETB • ዋጋ ${m.price} • ትርፍ ≈ ${(m.price - c).toFixed(1)} ETB</p>` : ''; })()}
-  ${invEst[sel] ? '<p class="text-[11px] font-extrabold text-amber-800 bg-[#fdf4df] rounded-xl px-2.5 py-1.5 mb-1">⚠️ ይህ የተገመተ መጠን ነው — ከሼፍ ጋር አረጋግጠው አስተካክለው 💾 ያስቀምጡ</p>' : ''}<p class="text-[11px] text-gray-500 mt-1">ምግብ ሲሸጥ ከ🍳 ኪችን፣ መጠጥ ሲሸጥ ከ🍹 ባሬስታ ይቀነሳል።</p><button onclick="invSaveRecipe()" class="mt-2 brand-gradient text-white text-xs font-extrabold px-4 py-2 rounded-xl">💾 አስቀምጥ</button>`)}
-  ${ccard('🕘 የቅርብ ጊዜ የክምችት እንቅስቃሴ', `<div class="text-[11px] space-y-0.5 max-h-48 overflow-y-auto">${Object.values(invLog).sort((a, b) => b.ts - a.ts).map(l => `<p><span class="text-gray-500">${new Date(l.ts).toLocaleString([], { hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' })}</span> ${esc((invItems[l.ing] || {}).name || l.ing)} ${l.loc ? '(' + (LOC[l.loc] || l.loc) + ')' : ''} <b class="${l.delta < 0 ? 'text-red-600' : 'text-emerald-700'}">${l.delta > 0 ? '+' : ''}${Number(l.delta).toFixed(1)}</b> — ${esc(l.reason)} (${esc(l.by)})</p>`).join('') || '<p class="text-gray-500">ገና የለም</p>'}</div>`)}`;
-  const ae = document.activeElement; if (window._forceStock || !(ae && el.contains(ae) && ae.matches('input,select'))) setHtml(el, _h); window._forceStock = false; stockFilter();
-  const b = document.getElementById('badge-stock'); if (b) { b.textContent = low.length; b.classList.toggle('hidden', !low.length); }
+  const el = document.getElementById('stock-body'); if (!el) return;
+  const ent = Object.entries(invItems || {});
+  const low = lowStock();
+  const val = ent.reduce((a, [, v]) => a + itTotal(v) * (Number(v.cost) || 0), 0);
+  const ex = Object.entries((finState || {}).expenses || {}).sort((a, b) => (Number(b[1].ts) || 0) - (Number(a[1].ts) || 0));
+  const exT = ex.reduce((a, [, e]) => a + (Number(e.amt) || 0), 0);
+  const activeTab = window._stockTab || 'items';
+
+  const ING_GROUPS = [
+    ['drinks', '☕ መጠጥ ግብዓት', ['ቡና', 'ሻይ ቅጠል', 'ስኳር', 'ወተት', 'ቸኮሌት', 'ካራሜል', 'ዝንጅብል', 'ሎሚ', 'ፍራፍሬ', 'ሙዝ']],
+    ['grains', '🍞 ዱቄትና እህል', ['ዱቄት', 'ጤፍ', 'አጃ', 'ሩዝ', 'ፓስታ', 'ዳቦ', 'እንጀራ', 'ባቄላ', 'ሽሮ']],
+    ['protein', '🥩 ስጋና እንቁላል', ['ስጋ', 'ዶሮ', 'እንቁላል', 'ቱና']],
+    ['veg', '🥬 አትክልት', ['ሽንኩርት', 'ቲማቲም', 'ድንች', 'አትክልት']],
+    ['fats', '🧂 ዘይትና ቅቤ', ['ዘይት', 'ቅቤ', 'በርበሬ', 'ቺዝ', 'ማዮኔዝ']],
+    ['packed', '🥤 የታሸጉ', ['አምቦ ውሃ', 'ውሃ 1L', 'ውሃ 0.5L', 'ለስላሳ መጠጥ', 'ብስኩት']]
+  ];
+
+  const getGroupKey = (name) => {
+    const clean = String(name || '').trim();
+    const hit = ING_GROUPS.find(([, , ns]) => ns.includes(clean));
+    return hit ? hit[0] : 'other';
+  };
+
+  const tabBtn = (id, icon, label, badge) => {
+    const on = activeTab === id;
+    return `<button type="button" onclick="setStockTab('${id}')" class="flex-1 min-w-[110px] px-3 py-2.5 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 whitespace-nowrap ${on ? 'bg-emerald-950 text-white shadow-sm' : 'text-emerald-900 hover:bg-[#f5ede0]'}"><span>${icon}</span><span>${label}</span>${badge ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-black ${on ? 'bg-amber-400 text-emerald-950' : 'bg-red-100 text-red-700'}">${badge}</span>` : ''}</button>`;
+  };
+
+  let bodyHtml = '';
+
+  if (activeTab === 'items') {
+    const sortedEnt = [...ent].sort((a, b) => {
+      const la = itTotal(a[1]) <= (Number(a[1].min) || 0) ? 0 : 1;
+      const lb = itTotal(b[1]) <= (Number(b[1].min) || 0) ? 0 : 1;
+      return la - lb || String(a[1].name || '').localeCompare(String(b[1].name || ''));
+    });
+
+    const catFilter = window._stockCat || 'all';
+    const visibleEnt = catFilter === 'all' ? sortedEnt : sortedEnt.filter(([, v]) => getGroupKey(v.name) === catFilter);
+
+    const dup = {}; ent.forEach(([, v]) => { const k = String(v.name || '').trim(); dup[k] = (dup[k] || 0) + 1; });
+    const dups = Object.entries(dup).filter(([, c]) => c > 1);
+
+    const itemCard = ([id, v]) => {
+      const q = itQty(v), tot = itTotal(v), lo = tot <= (Number(v.min) || 0), u = esc(v.unit);
+      return `<div data-sname="${esc(String(v.name || '')).toLowerCase()}" data-low="${lo ? 1 : 0}" class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-2xl ${lo ? 'bg-red-50/90 ring-1 ring-red-200' : 'bg-[#fbf6ee]'}">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2">
+            <span>${lo ? '🔴' : '🟢'}</span>
+            <b class="text-sm text-emerald-950 truncate">${esc(v.name)}</b>
+            <span class="text-xs font-black tabular-nums ${lo ? 'text-red-700' : 'text-emerald-900'}">${tot.toFixed(1)} ${u}</span>
+            ${lo ? '<span class="text-[10px] font-extrabold text-red-700 bg-red-100 px-1.5 py-0.5 rounded-md">ዝቅተኛ</span>' : ''}
+          </div>
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-[11px] font-semibold text-emerald-800/85 tabular-nums">
+            <span>🏬 መጋዘን: <b>${q.store.toFixed(1)}</b></span>
+            <span>🍳 ኪችን: <b class="${q.kitchen < 0 ? 'text-red-600' : ''}">${q.kitchen.toFixed(1)}</b></span>
+            <span>🍹 ባሬስታ: <b class="${q.bar < 0 ? 'text-red-600' : ''}">${q.bar.toFixed(1)}</b></span>
+            <span class="text-emerald-700/70">· ዋጋ ≈ ${(Number(v.cost) || 0).toFixed(0)}/${u}</span>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+          <button type="button" onclick="stockOp('buy','${id}')" class="bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold px-3 py-1.5 rounded-xl">🛒 ግዢ</button>
+          <button type="button" onclick="stockOp('issue','${id}')" class="bg-[#fdf4df] hover:bg-[#f6e4bc] text-amber-950 text-xs font-extrabold px-3 py-1.5 rounded-xl">➡️ አውጣ</button>
+          <button type="button" onclick="stockOp('adj','${id}')" title="ማስተካከያ" class="bg-white hover:bg-[#f5ede0] text-emerald-950 shadow-xs text-xs font-bold px-2.5 py-1.5 rounded-xl">✏️</button>
+          <button type="button" onclick="invDel('${id}')" title="ሰርዝ" class="text-red-600 hover:bg-red-100 text-xs font-bold px-2 py-1.5 rounded-xl">🗑</button>
+        </div>
+      </div>`;
+    };
+
+    const catTabs = [['all', 'ሁሉም'], ...ING_GROUPS.map(([k, lbl]) => [k, lbl]), ['other', '📦 ሌሎች']];
+    bodyHtml = `
+      <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm space-y-3.5">
+        <div class="flex flex-wrap items-center gap-2">
+          <input id="stock-search" type="search" value="${esc(window._stockQ || '')}" oninput="window._stockQ=this.value;stockFilter()" placeholder="🔍 ዕቃ ፈልግ (ለምሳሌ ቡና፣ ወተት፣ ዘይት)..." class="flex-1 min-w-[12rem] bg-[#f7efe3] rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-bold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-amber-500" />
+          <button type="button" onclick="window._stockLow=!window._stockLow;window._forceStock=true;renderStock()" class="px-3.5 py-2.5 rounded-xl text-xs font-extrabold whitespace-nowrap ${window._stockLow ? 'bg-red-600 text-white' : 'bg-[#f5ede0] text-emerald-950'}">⚠️ ዝቅተኛ (${low.length})</button>
+          <button type="button" onclick="toggleStockAddDrawer()" class="brand-gradient text-white px-3.5 py-2.5 rounded-xl text-xs font-extrabold whitespace-nowrap">${window._stockAddOpen ? '✕ ዝጋ' : '➕ አዲስ ዕቃ'}</button>
+        </div>
+
+        ${window._stockAddOpen ? `
+          <div class="p-3.5 rounded-2xl bg-[#fdf4df] space-y-2.5">
+            <p class="text-xs font-extrabold text-emerald-950">➕ አዲስ የክምችት ዕቃ ጨምር</p>
+            <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+              <input id="iv-name" placeholder="የዕቃው ስም (ለምሳሌ ቡና)" class="bg-white rounded-xl px-3 py-2 text-xs font-bold" />
+              <input id="iv-unit" placeholder="መለኪያ (kg, L, pcs)" list="iv-unit-list" class="bg-white rounded-xl px-3 py-2 text-xs font-bold" />
+              <datalist id="iv-unit-list"><option value="kg"></option><option value="L"></option><option value="pcs"></option><option value="pack"></option><option value="bottle"></option></datalist>
+              <input id="iv-min" type="number" min="0" placeholder="ዝቅተኛ ማስጠንቀቂያ (ለምሳሌ 5)" class="bg-white rounded-xl px-3 py-2 text-xs font-bold" />
+              <button type="button" onclick="invAdd()" class="brand-gradient text-white text-xs font-extrabold py-2 px-4 rounded-xl">✅ ዕቃ ጨምር</button>
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          ${catTabs.map(([k, lbl]) => `<button type="button" onclick="setStockCat('${k}')" class="px-3 py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap transition ${catFilter === k ? 'bg-emerald-900 text-white' : 'bg-[#f5ede0] text-emerald-900 hover:bg-[#eadcc8]'}">${lbl}</button>`).join('')}
+        </div>
+
+        ${dups.length ? `<p class="text-[11px] text-amber-900 bg-[#fdf4df] rounded-xl px-3 py-2">⚠️ ተደጋግመው የገቡ ስሞች: ${dups.map(([n, c]) => esc(n) + ' ×' + c).join('፣ ')} — አንዱን ብቻ ያስቀሩ (🗑)።</p>` : ''}
+        <p id="stock-search-count" class="text-[11px] font-bold text-emerald-700"></p>
+
+        <div class="space-y-2">
+          ${visibleEnt.length ? visibleEnt.map(itemCard).join('') : '<div class="text-center py-8 text-xs font-bold text-emerald-800/75">በዚህ ክፍል ውስጥ ዕቃ የለም — ከላይ «➕ አዲስ ዕቃ» ይጨምሩ ወይም «📊 ዝግጁነትና ታሪክ» ላይ የመነሻ ዕቃዎችን ይጫኑ።</div>'}
+        </div>
+      </div>`;
+  } else if (activeTab === 'buy') {
+    const sortedForSelect = [...ent].sort((a, b) => String(a[1].name || '').localeCompare(String(b[1].name || '')));
+    bodyHtml = `
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm space-y-3">
+          <div>
+            <h3 class="text-sm sm:text-base font-black text-emerald-950">🛒 ፈጣን የዕቃ ግዢ መዝግብ</h3>
+            <p class="text-[11px] text-emerald-700 font-semibold">የገዙት ዕቃ በቀጥታ መጋዘን ይጨመራል፤ ያወጡት ብርም እንደ ዛሬ ወጪ ይመዘገባል።</p>
+          </div>
+          ${sortedForSelect.length ? `
+            <div class="space-y-2.5">
+              <div>
+                <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">1. የገዙት ዕቃ ይምረጡ</label>
+                <select id="qb-ing" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs sm:text-sm font-bold text-emerald-950">
+                  ${sortedForSelect.map(([id, v]) => `<option value="${id}">${esc(v.name)} (መለኪያ: ${esc(v.unit)} · አሁን ያለው: ${itTotal(v).toFixed(1)})</option>`).join('')}
+                </select>
+              </div>
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">2. ብዛት</label>
+                  <input id="qb-qty" type="number" step="any" min="0" placeholder="ለምሳሌ 10" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs sm:text-sm font-bold" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">3. ጠቅላላ የተከፈለ (ETB)</label>
+                  <input id="qb-amt" type="number" step="any" min="0" placeholder="ለምሳሌ 4500" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs sm:text-sm font-bold" />
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">4. ከየት ተከፈለ?</label>
+                  <select id="qb-src" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs font-bold">
+                    <option value="cash">💵 ከካሽ መሳቢያ</option>
+                    <option value="bank">🏦 ባንክ / ቴሌብር</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">ሻጭ / ማስታወሻ (አማራጭ)</label>
+                  <input id="qb-note" type="text" placeholder="የሻጭ ስም" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs font-bold" />
+                </div>
+              </div>
+              <button type="button" onclick="quickBuySubmit()" class="w-full brand-gradient text-white font-extrabold text-sm py-3 rounded-xl shadow">✅ ግዢ መዝግብ</button>
+            </div>
+          ` : '<p class="text-xs text-amber-800 font-bold">መጀመሪያ «📦 ክምችት» ታብ ውስጥ ዕቃ ይጨምሩ።</p>'}
+        </div>
+
+        <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm space-y-3">
+          <div>
+            <h3 class="text-sm sm:text-base font-black text-emerald-950">💸 ሌላ ዕለታዊ ወጪ መዝግብ</h3>
+            <p class="text-[11px] text-emerald-700 font-semibold">ኪራይ፣ ደመወዝ፣ መብራት፣ ውሃ፣ ማጓጓዣ እና ሌሎች ወጪዎች።</p>
+          </div>
+          <div class="space-y-2.5">
+            <div>
+              <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">የወጪው ምክንያት</label>
+              <input id="ex-desc2" placeholder="ለምሳሌ የመብራት ክፍያ ወይም ትራንስፖርት" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs sm:text-sm font-bold" />
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">የብር መጠን (ETB)</label>
+                <input id="ex-amt2" type="number" min="0" placeholder="ለምሳሌ 800" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs sm:text-sm font-bold" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">የክፍያ ምንጭ</label>
+                <select id="ex-src2" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs font-bold">
+                  <option value="cash">💵 ካሽ</option>
+                  <option value="bank">🏦 ባንክ / ቴሌብር</option>
+                </select>
+              </div>
+            </div>
+            <button type="button" onclick="exAdd()" class="w-full bg-emerald-900 hover:bg-emerald-950 text-white font-extrabold text-sm py-3 rounded-xl shadow">💾 ወጪ መዝግብ</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm space-y-2.5">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-black text-emerald-950">🧾 የዛሬ ግዢዎች እና ወጪዎች</h3>
+          <span class="text-xs font-black bg-[#fdf4df] text-amber-950 px-3 py-1 rounded-xl tabular-nums">ጠቅላላ: ${money(exT)} ETB</span>
+        </div>
+        <div class="space-y-1.5 max-h-72 overflow-y-auto">
+          ${ex.map(([, e]) => `
+            <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#fbf6ee] text-xs">
+              <div class="min-w-0">
+                <p class="font-extrabold text-emerald-950 truncate">${e.kind === 'purchase' ? '🛒' : '💸'} ${esc(e.desc)}</p>
+                <p class="text-[10.5px] text-emerald-700">${e.src === 'bank' ? '🏦 ባንክ/ቴሌብር' : '💵 ካሽ'} · 👤 ${esc(e.by || '—')}</p>
+              </div>
+              <b class="text-emerald-950 tabular-nums shrink-0">${money(e.amt)} ETB</b>
+            </div>`).join('') || '<p class="text-xs text-gray-500 py-3 text-center">ዛሬ የተመዘገበ ግዢ ወይም ወጪ የለም</p>'}
+        </div>
+      </div>`;
+  } else if (activeTab === 'recipes') {
+    const rq = (window._rcQuery || '').trim().toLowerCase();
+    const menuMatches = MENU_ITEMS.filter(m => !rq || (m.am + ' ' + m.en).toLowerCase().includes(rq));
+    const sel = (window._rcSelected && MENU_ITEMS.some(m => m.id === window._rcSelected))
+      ? window._rcSelected
+      : (menuMatches[0] || MENU_ITEMS[0] || {}).id;
+    window._rcSelected = sel;
+    const draft = rcEnsureDraft(sel);
+    const activeIngIds = Object.keys(draft).filter(k => invItems[k] && Number(draft[k]) > 0);
+    const remainingIngs = ent.filter(([id]) => !activeIngIds.includes(id)).sort((a, b) => String(a[1].name || '').localeCompare(String(b[1].name || '')));
+    const curMenu = getEffectiveMenuItems(true).find(x => x.id === sel);
+    const cost = activeIngIds.reduce((a, k) => a + (Number(draft[k]) || 0) * ((invItems[k] || {}).cost || 0), 0);
+    const availMap = computeAvail().left || {};
+    const leftInfo = availMap[sel];
+
+    bodyHtml = `
+      <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm space-y-4">
+        <div class="space-y-2.5">
+          <div>
+            <h3 class="text-sm sm:text-base font-black text-emerald-950">🍽️ የአንድ ምርት ፍጆታ ማስተካከያ</h3>
+            <p class="text-[11px] text-emerald-700 font-semibold">1 ምርት ሲሸጥ ምን ያህል ግብዓት እንደሚቀነስ እዚህ በቀላሉ ያዘጋጁ (ምግብ ከ🍳 ኪችን፣ መጠጥ ከ🍹 ባሬስታ ይቀነሳል)።</p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input type="search" value="${esc(window._rcQuery || '')}" oninput="window._rcQuery=this.value;window._forceStock=true;renderStock()" placeholder="🔎 ምርት ፈልግ (ለምሳሌ ጨጨብሳ፣ ማኪያቶ)..." class="bg-[#f7efe3] rounded-xl px-3.5 py-2.5 text-xs font-bold" />
+            <select id="rc-item" onchange="rcSelectItem(this.value)" class="bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs sm:text-sm font-extrabold text-emerald-950">
+              ${(menuMatches.length ? menuMatches : MENU_ITEMS).map(m => {
+                const hasRec = invRecipes[m.id] && Object.keys(invRecipes[m.id]).length > 0;
+                return `<option value="${m.id}" ${m.id === sel ? 'selected' : ''}>${hasRec ? '✅ ' : '○ '}${esc(m.am)} (${esc(m.en)})</option>`;
+              }).join('')}
+            </select>
+          </div>
+
+          ${curMenu ? `
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+              <div class="bg-[#fbf6ee] rounded-2xl p-2.5"><p class="text-[10px] font-bold text-emerald-700">የመሸጫ ዋጋ</p><b class="text-sm text-emerald-950 tabular-nums">${curMenu.price} ETB</b></div>
+              <div class="bg-[#fbf6ee] rounded-2xl p-2.5"><p class="text-[10px] font-bold text-emerald-700">የግብዓት ወጪ</p><b id="rc-live-cost" class="text-sm text-amber-800 tabular-nums">${cost.toFixed(1)} ETB</b></div>
+              <div class="bg-[#e9f6ef] rounded-2xl p-2.5"><p class="text-[10px] font-bold text-emerald-800">ግምታዊ ትርፍ</p><b id="rc-live-profit" class="text-sm text-emerald-900 tabular-nums">${(curMenu.price - cost).toFixed(1)} ETB</b></div>
+              <div class="bg-[#fdf4df] rounded-2xl p-2.5"><p class="text-[10px] font-bold text-amber-900">አሁን የሚዘጋጅ</p><b class="text-sm text-amber-950 tabular-nums">${leftInfo ? leftInfo.n + ' ጊዜ' : '—'}</b></div>
+            </div>
+          ` : ''}
+          ${invEst[sel] ? '<p class="text-[11px] font-extrabold text-amber-900 bg-[#fdf4df] rounded-xl px-3 py-2">⚠️ ይህ የተገመተ መጠን ነው — ከሼፍ ጋር አረጋግጠው አስተካክለው 💾 ያስቀምጡ</p>' : ''}
+        </div>
+
+        <div class="space-y-2">
+          <p class="text-xs font-extrabold text-emerald-950">ለ «${esc((curMenu || {}).am || sel)}» የሚውሉ ግብዓቶች (${activeIngIds.length})</p>
+          ${activeIngIds.length ? activeIngIds.map(ingId => {
+            const v = invItems[ingId] || {};
+            const qty = draft[ingId];
+            return `<div class="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-[#fbf6ee]">
+              <div class="min-w-0 flex-1">
+                <p class="text-xs sm:text-sm font-extrabold text-emerald-950 truncate">${esc(v.name)}</p>
+                <p class="text-[10.5px] text-emerald-700">1 ${esc(v.unit)} ≈ ${(Number(v.cost) || 0).toFixed(1)} ETB</p>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <input data-ing="${ingId}" type="number" step="any" min="0" value="${qty}" oninput="rcUpdateDraftQty('${ingId}', this.value)" class="w-24 bg-white border border-[#e6cfa9] rounded-xl px-2.5 py-1.5 text-xs font-extrabold text-center tabular-nums" />
+                <span class="text-xs font-bold text-emerald-800 w-10">${esc(v.unit)}</span>
+                <button type="button" onclick="rcRemoveIngredient('${ingId}')" title="አስወግድ" class="w-8 h-8 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 font-black text-xs flex items-center justify-center">✕</button>
+              </div>
+            </div>`;
+          }).join('') : '<div class="p-4 rounded-2xl bg-[#fbf6ee] text-center text-xs font-bold text-emerald-800/80">ለዚህ ምርት ገና ግብዓት አልተመደበም — ከታች ግብዓት ይምረጡና «+ ጨምር» ይንኩ።</div>'}
+        </div>
+
+        ${remainingIngs.length ? `
+          <div class="p-3.5 rounded-2xl bg-[#fdf4df] space-y-2">
+            <p class="text-xs font-extrabold text-emerald-950">➕ ሌላ ግብዓት ጨምር</p>
+            <div class="flex flex-wrap gap-2">
+              <select id="rc-add-ing" class="flex-1 min-w-[11rem] bg-white rounded-xl px-3 py-2 text-xs font-bold text-emerald-950">
+                ${remainingIngs.map(([id, v]) => `<option value="${id}">${esc(v.name)} (${esc(v.unit)})</option>`).join('')}
+              </select>
+              <input id="rc-add-qty" type="number" step="any" min="0" placeholder="መጠን (ለምሳሌ 0.15)" class="w-36 bg-white rounded-xl px-3 py-2 text-xs font-bold" />
+              <button type="button" onclick="rcAddIngredient()" class="bg-emerald-900 hover:bg-emerald-950 text-white text-xs font-extrabold px-4 py-2 rounded-xl whitespace-nowrap">+ ጨምር</button>
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="flex items-center justify-end pt-1">
+          <button type="button" onclick="rcSaveCurrent()" class="w-full sm:w-auto brand-gradient text-white text-sm font-extrabold px-6 py-3 rounded-xl shadow">💾 የምርቱን ፍጆታ አስቀምጥ</button>
+        </div>
+      </div>`;
+  } else {
+    bodyHtml = `
+      <div class="space-y-4">
+        ${availCard()}
+        ${sampleFillCard()}
+        <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm space-y-2.5">
+          <h3 class="text-sm font-black text-emerald-950">🕘 የቅርብ ጊዜ የክምችት እንቅስቃሴ</h3>
+          <div class="space-y-1.5 max-h-72 overflow-y-auto text-xs">
+            ${Object.values(invLog || {}).sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0)).slice(0, 60).map(l => `
+              <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#fbf6ee]">
+                <div class="min-w-0">
+                  <p class="font-extrabold text-emerald-950 truncate">${esc((invItems[l.ing] || {}).name || l.ing)} ${l.loc ? `<span class="text-[10.5px] font-bold text-emerald-700">(${LOC[l.loc] || l.loc})</span>` : ''}</p>
+                  <p class="text-[10.5px] text-emerald-700">${esc(l.reason || '')} · ${esc(l.by || '—')} · ${new Date(l.ts).toLocaleString([], { hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' })}</p>
+                </div>
+                <b class="tabular-nums shrink-0 ${l.delta < 0 ? 'text-red-600' : 'text-emerald-700'}">${l.delta > 0 ? '+' : ''}${Number(l.delta).toFixed(1)}</b>
+              </div>`).join('') || '<p class="text-xs text-gray-500 py-3 text-center">ገና የተመዘገበ እንቅስቃሴ የለም</p>'}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  const _h = `
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      ${kpi('📦 ጠቅላላ ዕቃዎች', ent.length)}
+      ${kpi('⚠️ ዝቅተኛ/ያለቀ', low.length, low.length)}
+      ${kpi('💰 የክምችት ዋጋ', money(val) + ' ETB')}
+      ${kpi('💸 የዛሬ ግዢና ወጪ', money(exT) + ' ETB')}
+    </div>
+    <div class="bg-white rounded-2xl p-1.5 shadow-sm flex overflow-x-auto no-scrollbar gap-1">
+      ${tabBtn('items', '📦', 'ክምችት', low.length ? String(low.length) : '')}
+      ${tabBtn('buy', '🛒', 'ግዢ እና ወጪ', '')}
+      ${tabBtn('recipes', '🍽️', 'የምግብ ፍጆታ', '')}
+      ${tabBtn('status', '📊', 'ዝግጁነትና ታሪክ', '')}
+    </div>
+    ${bodyHtml}`;
+
+  const ae = document.activeElement;
+  if (window._forceStock || !(ae && el.contains(ae) && ae.matches('input,select'))) setHtml(el, _h);
+  window._forceStock = false;
+  if (activeTab === 'items') stockFilter();
+  const b = document.getElementById('badge-stock');
+  if (b) { b.textContent = low.length; b.classList.toggle('hidden', !low.length); }
 }
 </script>
 <script>
@@ -9311,8 +10028,20 @@ function mergeOrders(remote, local) {
       return;
     }
     byId.delete(l.id);
-    if (l.status === 'paid' && r.status !== 'paid') { out.push(l); return; }
-    if (r.status === 'paid' && l.status !== 'paid') { out.push(r); return; }
+    if (l.status === 'paid' && r.status !== 'paid') {
+      if (r.deliveredConfirmedAt && !l.deliveredConfirmedAt) l.deliveredConfirmedAt = r.deliveredConfirmedAt;
+      if (r.deliveredConfirmedBy && !l.deliveredConfirmedBy) l.deliveredConfirmedBy = r.deliveredConfirmedBy;
+      if (r.hasDeliverySignature) l.hasDeliverySignature = true;
+      if (r.driverPlate && !l.driverPlate) l.driverPlate = r.driverPlate;
+      out.push(l); return;
+    }
+    if (r.status === 'paid' && l.status !== 'paid') {
+      if (l.deliveredConfirmedAt && !r.deliveredConfirmedAt) r.deliveredConfirmedAt = l.deliveredConfirmedAt;
+      if (l.deliveredConfirmedBy && !r.deliveredConfirmedBy) r.deliveredConfirmedBy = l.deliveredConfirmedBy;
+      if (l.hasDeliverySignature) r.hasDeliverySignature = true;
+      if (l.driverPlate && !r.driverPlate) r.driverPlate = l.driverPlate;
+      out.push(r); return;
+    }
     if (isStaffPaidId(l.id) && l.status !== 'paid') { out.push({ ...r, ...l, status: 'paid', paidTs: l.paidTs || r.paidTs || now }); return; }
     const li = normalizeArray(l.items), have = new Set(li.map(i => i.uid));
     let addedFood = false, addedDrink = false;
@@ -9333,6 +10062,12 @@ function mergeOrders(remote, local) {
     if (r.payments && !l.payments) l.payments = r.payments;
     if (r.payMethod && !l.payMethod) l.payMethod = r.payMethod;
     if (r.createdBy && (!l.createdBy || l.createdBy === '—')) l.createdBy = r.createdBy;
+    if (r.driver && !l.driver) l.driver = r.driver;
+    if (r.driverPhone && !l.driverPhone) l.driverPhone = r.driverPhone;
+    if (r.driverPlate && !l.driverPlate) l.driverPlate = r.driverPlate;
+    if (r.deliveredConfirmedAt && !l.deliveredConfirmedAt) l.deliveredConfirmedAt = r.deliveredConfirmedAt;
+    if (r.deliveredConfirmedBy && !l.deliveredConfirmedBy) l.deliveredConfirmedBy = r.deliveredConfirmedBy;
+    if (r.hasDeliverySignature) l.hasDeliverySignature = true;
     l.guestCount = Math.max(Number(l.guestCount) || 1, Number(r.guestCount) || 1);
     l.phones = getUniqueValidPhones([l.phone, ...normalizeArray(l.phones), r.phone, ...normalizeArray(r.phones)]);
     if (!l.phone && l.phones.length) l.phone = l.phones[0];
@@ -11316,7 +12051,7 @@ setInterval(async () => {
     if (delivLink) delivLink.classList.toggle('hidden', isDeliv);
     if (nativeBtn) nativeBtn.classList.toggle('hidden', !deferredInstallPrompt);
     if (openBtn) {
-      openBtn.href = isDeliv ? new URL('./?role=delivery', window.location.href).href : window.location.href;
+      openBtn.href = isDeliv ? new URL('./delivery.html?role=delivery', window.location.href).href : window.location.href;
       openBtn.classList.toggle('hidden', !!deferredInstallPrompt || !isInIframe());
     }
     if (typeof window.updateDeliveryInstallBanner === 'function') window.updateDeliveryInstallBanner();
@@ -11345,6 +12080,10 @@ setInterval(async () => {
     syncInstallModalButtons();
     if (typeof toggleModal === 'function') toggleModal('modal-ios-install', false);
     const isDeliv = typeof isDeliveryAppPath === 'function' && isDeliveryAppPath();
+    try {
+      if (isDeliv) localStorage.setItem('darik_pwa_mode', 'delivery');
+      else localStorage.removeItem('darik_pwa_mode');
+    } catch (e) {}
     if (typeof showToast === 'function') {
       showToast(isDeliv ? '📲 ዳሪክ ዲሊቨሪ አፕ ስልክዎ ላይ ተጭኗል!' : '📲 ዳሪክ ቡና በስልክዎ/ታብሌትዎ ላይ ተጭኗል!');
     }
@@ -11352,6 +12091,11 @@ setInterval(async () => {
 
   window.triggerNativePwaPrompt = async function () {
     if (!deferredInstallPrompt) return;
+    const isDeliv = typeof isDeliveryAppPath === 'function' && isDeliveryAppPath();
+    try {
+      if (isDeliv) localStorage.setItem('darik_pwa_mode', 'delivery');
+      else localStorage.removeItem('darik_pwa_mode');
+    } catch (e) {}
     deferredInstallPrompt.prompt();
     try {
       const res = await deferredInstallPrompt.userChoice;
@@ -11416,10 +12160,10 @@ setInterval(async () => {
     try {
       const isDeliv = typeof isDeliveryAppPath === 'function' && isDeliveryAppPath();
       const fallbackManifest = {
-        id: isDeliv ? './?role=delivery' : './',
+        id: isDeliv ? './delivery.html' : './',
         name: isDeliv ? 'ዳሪክ ዲሊቨሪ - Darik Delivery' : 'ዳሪክ ቡና - Darik Coffee',
         short_name: isDeliv ? 'Darik Deliv' : 'Darik Coffee',
-        start_url: location.href,
+        start_url: isDeliv ? new URL('./delivery.html?role=delivery', location.href).href : location.href,
         display: 'standalone',
         theme_color: '#211510',
         background_color: '#fbf7f0'
@@ -11891,22 +12635,27 @@ function proc(t){
   p.replaceChild(frag,t);
 }
 function attrs(el){ ['placeholder','title','aria-label','alt','value'].forEach(a=>{ if(a==='value'&&!(el.tagName==='INPUT'&&/button|submit/.test(el.type))) return; const x=el.getAttribute&&el.getAttribute(a); if(x&&RE.test(x)){RE.lastIndex=0; el.setAttribute(a,plain(x));} RE.lastIndex=0; }); }
+const FAST_RE=/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{2190}-\u{21FF}\u{25A0}-\u{25FF}\u{2300}-\u{23FF}]/u;
 function walk(root){
   if(!root) return;
-  if(root.nodeType===3){proc(root);return;}
+  if(root.nodeType===3){ if(FAST_RE.test(root.nodeValue||'')) proc(root); return; }
   if(root.nodeType!==1||SKIP.has(root.nodeName.toUpperCase())) return;
+  if(root.classList&&(root.classList.contains('ic')||root.classList.contains('ic-dot'))) return;
+  if(root.hasAttribute&&root.hasAttribute('data-noicon')) return;
   attrs(root);
-  const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT|NodeFilter.SHOW_ELEMENT,{acceptNode:n=>n.nodeType===1?(SKIP.has(n.nodeName.toUpperCase())||n.closest('svg')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_SKIP):NodeFilter.FILTER_ACCEPT});
-  const texts=[];let n;while((n=w.nextNode())) texts.push(n);
-  texts.forEach(proc);
-  root.querySelectorAll&&root.querySelectorAll('[placeholder],[title],[aria-label],input[type=button],input[type=submit]').forEach(attrs);
+  if(FAST_RE.test(root.textContent||'')){
+    const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT|NodeFilter.SHOW_ELEMENT,{acceptNode:n=>n.nodeType===1?(SKIP.has(n.nodeName.toUpperCase())||n.classList.contains('ic')||n.hasAttribute('data-noicon')||n.tagName==='SVG'?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_SKIP):NodeFilter.FILTER_ACCEPT});
+    const texts=[];let n;while((n=w.nextNode())) texts.push(n);
+    texts.forEach(proc);
+  }
+  if(root.querySelectorAll) root.querySelectorAll('[placeholder],[title],[aria-label],input[type=button],input[type=submit]').forEach(attrs);
 }
 let q=new Set(),raf=0;
 function flush(){raf=0;const list=[...q];q=new Set();list.forEach(n=>{if(n.isConnected!==false) walk(n);});}
 function sched(n){q.add(n);if(!raf)raf=requestAnimationFrame?requestAnimationFrame(flush):setTimeout(flush,16);}
 function start(){
   walk(document.body); document.title=plain(document.title)||document.title;
-  new MutationObserver(ms=>{ms.forEach(m=>{ if(m.type==='childList') m.addedNodes.forEach(n=>{ if(n.nodeType===1||n.nodeType===3) sched(n); }); else if(m.type==='characterData') sched(m.target); });}).observe(document.body,{childList:true,subtree:true,characterData:true});
+  new MutationObserver(ms=>{ms.forEach(m=>{ if(m.type==='childList') m.addedNodes.forEach(n=>{ if(n.nodeType===1&&!n.classList.contains('ic')) sched(n); else if(n.nodeType===3&&FAST_RE.test(n.nodeValue||'')) sched(n); }); else if(m.type==='characterData'&&FAST_RE.test(m.target.nodeValue||'')) sched(m.target); });}).observe(document.body,{childList:true,subtree:true,characterData:true});
 }
 window.__iconize=walk; window.__plainText=plain;
 if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',start); else start();
@@ -12262,9 +13011,9 @@ img,video{max-width:100%}
       const qty = delivCart[m.id] || 0;
       const soldOut = isSoldOutId(m.id);
       return `
-        <div class="bg-white rounded-2xl overflow-hidden shadow-sm flex flex-col justify-between ${soldOut ? 'opacity-65' : ''}">
+        <div class="dk-da-card bg-white rounded-2xl overflow-hidden shadow-sm flex flex-col justify-between ${soldOut ? 'opacity-65' : ''}">
           <div class="relative aspect-[4/3] bg-[#f6ecdc] overflow-hidden">
-            <img src="${m.img}" alt="${escHtml(m.am)}" loading="lazy" class="w-full h-full object-cover" />
+            <img src="${m.img}" alt="${escHtml(m.am)}" loading="lazy" decoding="async" class="w-full h-full object-cover" />
             ${soldOut ? `<span class="absolute top-2 left-2 bg-red-600 text-white text-[10px] font-black px-2 py-0.5 rounded-lg shadow">🚫 ${isEn ? 'Sold Out' : 'ያለቀ'}</span>` : ''}
             ${qty > 0 ? `<span class="absolute top-2 right-2 min-w-[24px] h-6 px-1.5 rounded-lg bg-amber-400 text-emerald-950 text-xs font-black flex items-center justify-center shadow tabular-nums">${qty}</span>` : ''}
           </div>
@@ -12366,7 +13115,7 @@ img,video{max-width:100%}
           <button type="button" onclick="daSwitchPanel('track')" class="w-full bg-[#fdf4df] hover:bg-[#fae9c3] text-emerald-950 rounded-2xl p-3.5 shadow-sm flex items-center justify-between gap-3 text-left transition">
             <div class="min-w-0">
               <p class="text-xs font-black text-amber-900">${stText} · <span class="font-mono">${escHtml(order.id)}</span></p>
-              <p class="text-[11px] font-semibold text-emerald-800 mt-0.5 truncate">${order.driver ? '🛵 ሹፌር: ' + escHtml(order.driver) : 'ቀጥታ ሁኔታውን ለማየት እዚህ ይንኩ'}</p>
+              <p class="text-[11px] font-semibold text-emerald-800 mt-0.5 truncate">${order.driver ? '🛵 ሹፌር: ' + escHtml(order.driver) + (order.driverPlate ? ' · 🚘 ' + escHtml(order.driverPlate) : '') : 'ቀጥታ ሁኔታውን ለማየት እዚህ ይንኩ'}</p>
             </div>
             <span class="brand-gradient text-white text-xs font-extrabold px-3 py-1.5 rounded-xl shrink-0">ተከታተል →</span>
           </button>
@@ -12386,7 +13135,7 @@ img,video{max-width:100%}
             <button type="button" onclick="daSwitchPanel('menu')" class="brand-gradient text-white text-xs font-extrabold px-5 py-2.5 rounded-xl shadow">${isEn ? 'Order Now' : '🏠 አሁኑኑ እዘዝ'}</button>
           </div>
         `);
-      } else {
+      } else if (window._dkSigDirtyOrderId !== order.id) {
         const items = (order.items || []).filter(i => i.cat !== 'service');
         const done = items.filter(i => i.ready).length;
         const prepping = items.filter(i => !i.ready && i.stage === 'prep').length;
@@ -12440,12 +13189,17 @@ img,video{max-width:100%}
               <div class="p-3 rounded-2xl bg-[#e9f6ef] text-emerald-900 text-xs font-extrabold">✅ ክፍያዎ ተረጋግጧል</div>
             `}
 
-            ${(order.driver || order.driverPhone) ? `
+            ${(order.driver || order.driverPhone || order.driverPlate) ? `
               <div class="p-3.5 rounded-2xl bg-[#fdf4df] flex flex-wrap items-center justify-between gap-2">
-                <div class="text-xs font-extrabold text-emerald-950">🛵 ሹፌር: ${escHtml(order.driver || 'Darik Rider')}</div>
+                <div class="space-y-1">
+                  <div class="text-xs font-extrabold text-emerald-950">🛵 ሹፌር: ${escHtml(order.driver || 'Darik Rider')}</div>
+                  ${order.driverPlate ? `<div class="inline-flex items-center gap-1 bg-white text-emerald-950 font-mono text-xs font-black px-2.5 py-0.5 rounded-lg border border-amber-300">🚘 ታርጋ: ${escHtml(order.driverPlate)}</div>` : ''}
+                </div>
                 ${order.driverPhone ? `<a href="tel:${escHtml(order.driverPhone)}" class="brand-gradient text-white text-xs font-extrabold px-3.5 py-1.5 rounded-xl shadow-xs">📞 ${escHtml(order.driverPhone)}</a>` : ''}
               </div>
             ` : ''}
+
+            ${step >= 2 && typeof renderDeliveryConfirmBlock === 'function' ? renderDeliveryConfirmBlock(order, 'da') : ''}
 
             <div class="rounded-2xl bg-[#fbf6ee] p-3.5 space-y-2">
               <div class="flex justify-between text-xs font-extrabold text-emerald-950">
@@ -12464,12 +13218,15 @@ img,video{max-width:100%}
             </div>
 
             ${step >= 3 ? `
-              <button type="button" onclick="localStorage.removeItem('darik_my_delivery'); daSwitchPanel('menu');" class="w-full brand-gradient text-white font-extrabold py-3 rounded-2xl text-sm shadow">
+              <button type="button" onclick="window._dkSigDirtyOrderId=null; localStorage.removeItem('darik_my_delivery'); daSwitchPanel('menu');" class="w-full brand-gradient text-white font-extrabold py-3 rounded-2xl text-sm shadow">
                 ➕ አዲስ ዲሊቨሪ እዘዝ (New Order)
               </button>
             ` : ''}
           </div>
         `);
+        if (step >= 2 && typeof isDeliveryOrderConfirmed === 'function' && !isDeliveryOrderConfirmed(order)) {
+          setTimeout(() => dkInitSigPad('da-sig-canvas', order.id), 0);
+        }
       }
     }
 
@@ -12780,7 +13537,7 @@ img,video{max-width:100%}
         subAm: 'ስካን አድርገው ወደ ቤትዎ ይዘዙ',
         subEn: 'Scan for Darik Delivery App',
         filename: 'Darik-Delivery-App-QR.png',
-        url: base + '?role=delivery'
+        url: new URL('./delivery.html?role=delivery', base).href
       });
     }
     return entries;

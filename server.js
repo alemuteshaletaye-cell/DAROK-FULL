@@ -37,10 +37,14 @@ app.get(['/manifest.webmanifest', '/delivery.webmanifest'], (req, res) => {
   res.sendFile(path.join(__dirname, path.basename(req.path)));
 });
 
-app.get(['/delivery', '/delivery/'], (req, res) => {
+app.get(['/delivery', '/delivery/', '/delivery.html'], (req, res) => {
   try {
     let html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
     html = html
+      .replace(
+        /<html lang="am">/,
+        '<html lang="am" data-boot-role="delivery">'
+      )
       .replace(
         /<title>[\s\S]*?<\/title>/,
         '<title>ዳሪክ ዲሊቨሪ - Darik Delivery | Home Delivery App</title>'
