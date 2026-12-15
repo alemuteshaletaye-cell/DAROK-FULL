@@ -1618,7 +1618,7 @@ body {
     </section>
 
     <!-- ==================== LIVE + STOCK ==================== -->
-    <section id="view-live" class="view-section hidden"><div id="live-profit" class="space-y-4 mb-4"></div><div id="live-body" class="space-y-4"></div></section>
+    <section id="view-live" class="view-section hidden"><div id="live-profit" class="space-y-4 mb-4"></div><div id="live-advisor" class="mb-4"></div><div id="live-campaigns" class="mb-4"></div><div id="live-body" class="space-y-4"></div></section>
     <section id="view-stock" class="view-section hidden"><div id="stock-body" class="space-y-4"></div></section>
 
     <!-- ==================== WAITER POS ==================== -->
@@ -3240,7 +3240,7 @@ function applyServerPublicPayload(payload) {
     sharedState.hiddenItemIds = normalizeArray(d.hiddenItemIds);
     if (d.houseSpecial) {
       sharedState.houseSpecial = { ...DEFAULT_HOUSE_SPECIAL, ...d.houseSpecial };
-      const _sj = JSON.stringify(d.houseSpecial);
+      const _sj = JSON.stringify({ ...d.houseSpecial, campaigns: undefined });
       if (window._lastSpJson && window._lastSpJson !== _sj) hasShownInitialSpecial = false;
       window._lastSpJson = _sj;
     }
@@ -3616,7 +3616,7 @@ function publishMirrors() {
   });
 
   const recentPaidByTable = new Map();
-  const cutoff = Date.now() - 600000;
+  const cutoff = 0; // the 'table closed' marker stays until the table gets a new order
   (sharedState.orders || []).forEach(o => {
     if (!o || o.status !== 'paid') return;
     const tblNum = Number(o.table);
@@ -3671,7 +3671,7 @@ function startCustomerSync() {
   const cb = snap => {
     const d = snap.val(); if (!d) return;
     sharedState.hiddenItemIds = normalizeArray(d.hiddenItemIds);
-    if (d.houseSpecial) { sharedState.houseSpecial = { ...DEFAULT_HOUSE_SPECIAL, ...d.houseSpecial }; const _sj = JSON.stringify(d.houseSpecial); if (window._lastSpJson && window._lastSpJson !== _sj) hasShownInitialSpecial = false; window._lastSpJson = _sj; }
+    if (d.houseSpecial) { sharedState.houseSpecial = { ...DEFAULT_HOUSE_SPECIAL, ...d.houseSpecial }; const _sj = JSON.stringify({ ...d.houseSpecial, campaigns: undefined }); if (window._lastSpJson && window._lastSpJson !== _sj) hasShownInitialSpecial = false; window._lastSpJson = _sj; }
     sharedState.itemImages = d.itemImages || {};
     if (d.deliveryFee !== undefined && d.deliveryFee !== null) sharedState.deliveryFee = Number(d.deliveryFee);
     sharedState.extraPrices = d.extraPrices || {};
@@ -3688,12 +3688,19 @@ function startCustomerSync() {
   ref.on('value', cb, e => console.warn('config', e)); syncOffs.push(() => ref.off('value', cb));
   watchMyTable(); watchMyDelivery();
 }
+function wipeCustomerPhoneMemory(orderId) { // the table was closed: forget this device's phone number and group data
+  try { localStorage.removeItem('darik_phone'); localStorage.removeItem('darik_group_phones'); if (orderId) { localStorage.removeItem('darik_draw_dismissed_' + orderId); localStorage.removeItem('darik_order_draw_' + orderId); } } catch (e) {}
+  ['cust-phone'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+}
 function applyMirror(m, matchFn, cacheKey) {
+  const local0 = sharedState.orders.find(matchFn);
+  // an old "closed" marker must not wipe a NEWER order this phone has just placed
+  if (m && (m.clearedAt || m.status === 'paid') && local0 && local0.id !== m.clearedOrderId && (Number(local0.createdTs) || 0) > (Number(m.clearedAt) || 0) + 1000) m = null;
   const sig = JSON.stringify(m || null);
   const local = sharedState.orders.find(matchFn), keep = sharedState.orders.filter(o => !matchFn(o));
   if (m && (m.clearedAt || m.status === 'paid')) {
     if (m.clearedOrderId) _clearedCustomerOrders.add(m.clearedOrderId);
-    if (local && local.id) _clearedCustomerOrders.add(local.id);
+    if (local && local.id) { _clearedCustomerOrders.add(local.id); wipeCustomerPhoneMemory(local.id); }
     sharedState.orders = keep;
     isAddonMode = false;
     persistCustomerLocalOrders();
@@ -4176,7 +4183,7 @@ function isWithinLast24Hours(orderOrAlert) {
 }
 
 function getLast24HoursOrders() {
-  return (sharedState.orders || []).filter(o => isWithinLast24Hours(o));
+  return (sharedState.orders || []).filter(o => o && !o.mergedInto && isWithinLast24Hours(o));
 }
 
 function getLast24HoursAlerts() {
@@ -4201,12 +4208,12 @@ async function fetchArchivedOrders(cutoffTs) {
 
 // ከ cutoffTs ጀምሮ ያሉ ሁሉንም ትዕዛዞች (ዋናው ዝርዝር + ማህደር) ያመጣል
 async function getOrdersSince(cutoffTs) {
-  const live = (sharedState.orders || []).filter(o => (o.createdTs || Date.now()) >= cutoffTs);
+  const live = (sharedState.orders || []).filter(o => !o.mergedInto && (o.createdTs || Date.now()) >= cutoffTs);
   if (cutoffTs >= Date.now() - LIVE_MS) return live;
   let arch = [];
   try { arch = await fetchArchivedOrders(cutoffTs); } catch (e) { console.error(e); showToast('⚠️ ማህደሩን ማንበብ አልተቻለም'); }
   const seen = new Set(live.map(orderKey));
-  return [...live, ...arch.filter(o => !seen.has(orderKey(o)))];
+  return [...live, ...arch.filter(o => !o.mergedInto && !seen.has(orderKey(o)))];
 }
 
 // የቆዩ የተከፈሉ ትዕዛዞችን መጀመሪያ ማህደር ውስጥ ይጽፋል፤ መጻፉ ከተረጋገጠ በኋላ ብቻ ከዋናው ዝርዝር ያስወጣል
@@ -4869,7 +4876,12 @@ function consolidateTableOrders(tableNum) {
     if (extra.note && extra.note !== primary.note) primary.note = primary.note ? `${primary.note} | ${extra.note}` : extra.note;
   }
   primary.total = calculateOrderTotals(primary).confirmedTotal;
-  sharedState.orders = (sharedState.orders || []).filter(o => !mergedIds.has(o.id));
+  (sharedState.orders || []).forEach(o => { // close (not delete) the merged copies so they can never come back from the database
+    if (!o || !mergedIds.has(o.id)) return;
+    o.status = 'paid'; o.mergedInto = primary.id; o.total = 0; o.tip = 0; o.pendingTip = 0; o.pendingItems = [];
+    o.paidTs = Date.now(); o.payMethod = 'merged';
+    markLocalOrderMutation(o, true);
+  });
   markLocalOrderMutation(primary, false);
   return primary;
 }
@@ -5730,7 +5742,7 @@ function submitWalkinOrder() {
     if (newItems.some(i => i.cat === 'drink')) existing.seenBarista = false;
   } else {
     targetOrd = {
-      id: `POS-${Math.floor(1000 + Math.random() * 9000)}`,
+      id: `POS-${Date.now().toString(36).toUpperCase().slice(-5)}${Math.floor(10 + Math.random() * 90)}`,
       table: tblVal,
       source: 'Walk-in POS',
       status: 'active',
@@ -7023,7 +7035,7 @@ const LOYALTY = { ETB_PER_POINT: 150, REWARD_POINTS: 20, GROUP_MIN: 2, DRAW_MIN_
 let loyaltyCache = {}, loyaltyWatching = false;
 function normPhone(v) { let d = String(v || '').replace(/\D/g, ''); if (d.startsWith('251')) d = '0' + d.slice(3); else if (/^[79]\d{8}$/.test(d)) d = '0' + d; return /^0[79]\d{8}$/.test(d) ? d : ''; }
 function getCustPhone() { const el = document.getElementById('cust-phone'); const p = normPhone(el && el.value); if (p) { try { localStorage.setItem('darik_phone', p); } catch (e) {} } return p; }
-(function () { try { const p = localStorage.getItem('darik_phone'); const el = document.getElementById('cust-phone'); if (p && el) { el.value = p; } } catch (e) {} })();
+(function () { try { const p = localStorage.getItem('darik_phone'); const el = document.getElementById('cust-phone'); if (p && el && loadCustomerLocalOrders().length) { el.value = p; } else if (p && !loadCustomerLocalOrders().length) { localStorage.removeItem('darik_phone'); } } catch (e) {} })();
 function serverAux(kind, body) {
   if (!window._serverSyncAvailable) return Promise.resolve({ ok: false });
   return fetch('/api/sync/aux', {
@@ -7771,7 +7783,7 @@ function wSend() {
       if (items.some(i => i.cat === 'drink')) ex.seenBarista = false;
       ord = ex;
     } else {
-      ord = { id: `POS-${Math.floor(1000 + Math.random() * 9000)}`, table: tbl, source: 'Waiter POS', status: 'active', items, pendingItems: [], tip: 0, pendingTip: 0, total: items.reduce((a, i) => a + i.price * i.qty, 0), note: '', seenKitchen: false, seenBarista: false, createdBy: by, waiterName: by, createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), createdTs: Date.now() };
+      ord = { id: `POS-${Date.now().toString(36).toUpperCase().slice(-5)}${Math.floor(10 + Math.random() * 90)}`, table: tbl, source: 'Waiter POS', status: 'active', items, pendingItems: [], tip: 0, pendingTip: 0, total: items.reduce((a, i) => a + i.price * i.qty, 0), note: '', seenKitchen: false, seenBarista: false, createdBy: by, waiterName: by, createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), createdTs: Date.now() };
       sharedState.orders.unshift(ord);
     }
     markLocalOrderMutation(ord, false);
@@ -7789,7 +7801,13 @@ function wSend() {
       ts: Date.now(),
       time: nowTime()
     });
-    wCart = {}; document.getElementById('w-table').value = ''; saveSharedState(); audit('order_sent', `#${ord.table} ${items.length} ዕቃ`, by); showToast('🚀 ትዕዛዙ ወደ ካሸር፣ ኪችን እና ባሬስታ ተልኳል — 👤 ' + by); renderWaiter(); updEmpBar();
+    wCart = {}; document.getElementById('w-table').value = '';
+    showToast('⏳ ትዕዛዙ በመላክ ላይ ነው...');
+    Promise.resolve(saveSharedState()).then(res => {
+      if (res && res.ok === false) showToast('⚠️ ትዕዛዙ ወደ ካሸር አልደረሰም! ኢንተርኔት እና የ Google መግቢያ ያረጋግጡ፣ ከዚያ እንደገና ይላኩ። (' + (res.error || 'error') + ')');
+      else showToast('✅ ትዕዛዙ ወደ ካሸር፣ ኪችን እና ባሬስታ ደርሷል — ' + by);
+    }).catch(() => showToast('⚠️ ትዕዛዙ ወደ ካሸር አልደረሰም!'));
+    audit('order_sent', `#${ord.table} ${items.length} ዕቃ`, by); renderWaiter(); updEmpBar();
     if (typeof printConfirmedOrderPaper === 'function') { printConfirmedOrderPaper(ord, 'waiter', items); }
   };
   if (chosenWaiter) {
@@ -7856,6 +7874,8 @@ function renderLive() {
   ${card('🧾 የቅርብ ጊዜ እንቅስቃሴ (ምዝግብ)', `<div class="text-[11px] space-y-0.5 max-h-56 overflow-y-auto">${Object.values(auditLog).sort((a, b) => b.ts - a.ts).map(a => `<p><span class="text-gray-500">${new Date(a.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span> 👤 ${esc(a.emp)} — <b>${esc(a.action)}</b> ${esc(a.detail)}</p>`).join('') || '<p class="text-gray-500">ገና የለም</p>'}</div>`)}`;
   setHtml(el, _h);
   if (typeof refreshProfit === 'function') refreshProfit();
+  if (typeof refreshAdvisor === 'function') refreshAdvisor();
+  if (typeof renderCampaignsAdmin === 'function') renderCampaignsAdmin();
 }
 
 /* ===== Profit / loss trend + product sales (live monitor) ===== */
@@ -7935,14 +7955,14 @@ async function invSampleFill() {
       MENU_ITEMS.forEach(m => { const r = recipes[m.id]; if (!r) return; const loc = m.cat === 'drink' ? 'bar' : 'kitchen';
         Object.entries(r).forEach(([k, q]) => { (need[k] = need[k] || { kitchen: 0, bar: 0 })[loc] += (Number(q) || 0) * SAMPLE_SERV; }); });
       const nice = (v, u) => u === 'pcs' ? Math.ceil(v) : Math.ceil(v * 10) / 10;
-      const upd = {}; let n = 0;
+      const upd = {}, prev = {}; let n = 0;
       Object.entries(items).forEach(([id, v]) => {
         const nd = need[id] || { kitchen: 0, bar: 0 }, u = String(v.unit || '');
         const k = nice(nd.kitchen, u), b = nice(nd.bar, u);
         const st = Math.max((k || b) ? nice((nd.kitchen + nd.bar) * 0.5, u) : Math.max((Number(v.min) || 0) * 4, 20), nice((Number(v.min) || 0) * 2, u)); // total always stays above the warning level
         const q0 = itQty(v), next = { store: Math.max(q0.store, st), kitchen: Math.max(q0.kitchen, k), bar: Math.max(q0.bar, b) };
         if (next.store === q0.store && next.kitchen === q0.kitchen && next.bar === q0.bar) return;
-        n++;
+        n++; prev[id] = { store: q0.store, kitchen: q0.kitchen, bar: q0.bar };
         if (window._serverSyncAvailable) { Object.assign(v, next); if ('qty' in v) v.qty = null; serverAux('inventory', { action: 'set_item', key: id, data: v }); }
         else { upd['items/' + id + '/store'] = next.store; upd['items/' + id + '/kitchen'] = next.kitchen; upd['items/' + id + '/bar'] = next.bar; upd['items/' + id + '/qty'] = null; }
       });
@@ -7951,6 +7971,7 @@ async function invSampleFill() {
         Object.keys(upd).forEach(path => { const [, id, f] = path.split('/'); if (items[id] && f !== 'qty') items[id][f] = upd[path]; else if (items[id]) delete items[id].qty; });
         invItems = items; invRecipes = recipes;
       }
+      try { if (n) localStorage.setItem('darik_fill_backup', JSON.stringify({ ts: Date.now(), prev })); } catch (e) {}
       audit('stock_sample_fill', n + ' items');
       const av = computeAvail(), still = Object.keys(av.sold).length;
       window._avail = { sold: av.sold, few: av.few }; sharedState.avail = window._avail;
@@ -7958,28 +7979,41 @@ async function invSampleFill() {
       else { try { delete pubCache.cfg; publishMirrors(); } catch (e) {} }
       showToast(still ? `⚠️ ${still} ምርቶች አሁንም ያለቁ ናቸው` : (n ? `✅ ${n} ዕቃዎች ተሞልተዋል — ሁሉም ምርቶች ዝግጁ ናቸው` : '✅ ክምችቱ አስቀድሞ በቂ ነው'));
       if (currentTab === 'stock') renderStock();
-    } catch (e) { console.warn(e); showToast('⚠️ መሙላት አልተሳካም'); }
+    } catch (e) { console.warn(e); showToast('⚠️ መሙላት አልተሳካም — ኢንተርኔት ያረጋግጡ፣ ምንም አልተቀየረም'); }
+  });
+}
+function fillBackup() { try { const b = JSON.parse(localStorage.getItem('darik_fill_backup') || 'null'); return b && b.prev && Object.keys(b.prev).length ? b : null; } catch (e) { return null; } }
+async function invSampleUndo() {
+  const b = fillBackup(); if (!b) return showToast('ለመመለስ የሚሆን የቀድሞ ክምችት የለም');
+  if (!confirm('ክምችቱ ናሙና ከመሙላቱ በፊት ወደነበረበት ይመለሳል። ይቀጥል?')) return;
+  requireEmployee(async () => {
+    try {
+      const upd = {}; let n = 0;
+      Object.entries(b.prev).forEach(([id, q]) => {
+        const v = invItems[id]; if (!v) return; n++;
+        if (window._serverSyncAvailable) { Object.assign(v, q); if ('qty' in v) v.qty = null; serverAux('inventory', { action: 'set_item', key: id, data: v }); }
+        else { upd['items/' + id + '/store'] = q.store; upd['items/' + id + '/kitchen'] = q.kitchen; upd['items/' + id + '/bar'] = q.bar; upd['items/' + id + '/qty'] = null; }
+      });
+      if (!window._serverSyncAvailable) {
+        if (!db) throw new Error('no db');
+        if (n) await db.ref('inventory').update(upd);
+        Object.keys(b.prev).forEach(id => { if (invItems[id]) Object.assign(invItems[id], b.prev[id]); });
+      }
+      try { localStorage.removeItem('darik_fill_backup'); } catch (e) {}
+      audit('stock_sample_undo', n + ' items');
+      const av = computeAvail(); window._avail = { sold: av.sold, few: av.few }; sharedState.avail = window._avail;
+      if (window._serverSyncAvailable) serverAux('avail', { action: 'set', data: window._avail }); else { try { delete pubCache.cfg; publishMirrors(); } catch (e) {} }
+      showToast(`↩ ${n} ዕቃዎች ወደ ቀድሞው ክምችት ተመልሰዋል`);
+      if (currentTab === 'stock') { window._forceStock = true; renderStock(); }
+    } catch (e) { console.warn(e); showToast('⚠️ መመለስ አልተሳካም — ኢንተርኔት ያረጋግጡ፣ ምንም አልተቀየረም'); }
   });
 }
 function sampleFillCard() {
   const ent = Object.entries(invItems || {});
-  return card('📦 ናሙና ክምችት (በአንድ ንክኪ)', `<p class="text-xs mb-2">ሁሉንም ጥሬ ዕቃዎች እና የሁሉም ምርት አዘገጃጀት ይሞላል፤ ለኪችን፣ ለባሬስታ እና ለመጋዘን ይከፋፍላል። በዚህም ከሜኑ ምንም ምርት "ያለቀ" አይባልም። (ለእያንዳንዱ ምርት ${SAMPLE_SERV} ሽያጭ የሚበቃ)</p><button onclick="invSampleFill()" class="brand-gradient text-white text-xs font-extrabold px-4 py-2.5 rounded-xl">📦 ሁሉንም ክምችት ሙላ</button><p class="text-[11px] text-gray-500 mt-1.5">ይህ እውነተኛ ግዢ አይደለም፤ ወጪ አይመዘገብም። ትክክለኛውን ግዢ በ 🛒 ያስገቡ።</p>`);
+  return card('📦 ናሙና ክምችት (በአንድ ንክኪ)', `<p class="text-xs mb-2">ሁሉንም ጥሬ ዕቃዎች እና የሁሉም ምርት አዘገጃጀት ይሞላል፤ ለኪችን፣ ለባሬስታ እና ለመጋዘን ይከፋፍላል። በዚህም ከሜኑ ምንም ምርት "ያለቀ" አይባልም። (ለእያንዳንዱ ምርት ${SAMPLE_SERV} ሽያጭ የሚበቃ)</p><div class="flex flex-wrap gap-2"><button onclick="invSampleFill()" class="brand-gradient text-white text-xs font-extrabold px-4 py-2.5 rounded-xl">📦 ሁሉንም ክምችት ሙላ</button>${fillBackup() ? '<button onclick="invSampleUndo()" class="bg-white ring-1 ring-emerald-800 text-emerald-900 text-xs font-extrabold px-4 py-2.5 rounded-xl">↩ ወደ ቀድሞው መልስ</button>' : ''}</div><p class="text-[11px] text-gray-500 mt-1.5">ይህ እውነተኛ ግዢ አይደለም፤ ወጪ አይመዘገብም። ትክክለኛውን ግዢ በ 🛒 ያስገቡ።</p>`);
 }
 /* inventory */
-function renderStock() {
-  const el = document.getElementById('stock-body'); if (!el) return; const ent = Object.entries(invItems), low = lowStock(), val = ent.reduce((a, [, v]) => a + (Number(v.qty) || 0) * (Number(v.cost) || 0), 0);
-  const sel = document.getElementById('rc-item') ? document.getElementById('rc-item').value : (MENU_ITEMS[0] || {}).id;
-  const _h = `<div class="grid grid-cols-3 gap-2">${kpi('ዕቃዎች', ent.length)}${kpi('ዝቅተኛ', low.length, low.length)}${kpi('የክምችት ዋጋ', money(val) + ' ETB')}</div>
-  ${card('📦 የክምችት ዕቃዎች', `<div class="space-y-1.5">${ent.map(([id, v]) => { const lo = (Number(v.qty) || 0) <= (Number(v.min) || 0); return `<div class="flex items-center justify-between gap-2 ${lo ? 'bg-red-50 ring-1 ring-red-200' : 'bg-[#f7efe3]'} rounded-xl px-3 py-2 text-xs"><span><b>${esc(v.name)}</b> — ${Number(v.qty || 0).toFixed(1)} ${esc(v.unit)} <span class="text-gray-500">(ዝቅተኛ ${v.min || 0} • ${v.cost || 0} ብር/${esc(v.unit)})</span>${lo ? ' <b class="text-red-600">⚠️ አልቋል</b>' : ''}</span><span class="flex gap-1"><button onclick="invAdj('${id}',1)" class="bg-emerald-700 text-white px-2.5 py-1 rounded-lg font-bold">+ ግዢ</button><button onclick="invAdj('${id}',-1)" class="bg-[#fdf4df] px-2.5 py-1 rounded-lg font-bold">− ማስተካከያ</button><button onclick="invDel('${id}')" class="text-red-600 px-1">🗑</button></span></div>`; }).join('') || '<p class="text-xs text-gray-500">ገና ዕቃ አልተጨመረም — ከታች ይጨምሩ</p>'}</div>
-  <div class="flex flex-wrap gap-1.5 mt-3"><input id="iv-name" placeholder="ስም (ቡና፣ ወተት…)" class="flex-1 min-w-[8rem] rounded-xl px-2.5 py-1.5 text-xs"><input id="iv-unit" placeholder="መለኪያ (kg, L, pcs)" class="w-28 rounded-xl px-2.5 py-1.5 text-xs"><input id="iv-qty" type="number" placeholder="መጠን" class="w-20 rounded-xl px-2.5 py-1.5 text-xs"><input id="iv-min" type="number" placeholder="ዝቅተኛ" class="w-20 rounded-xl px-2.5 py-1.5 text-xs"><input id="iv-cost" type="number" placeholder="ዋጋ/መለኪያ" class="w-24 rounded-xl px-2.5 py-1.5 text-xs"><button onclick="invAdd()" class="brand-gradient text-white text-xs font-extrabold px-3 rounded-xl">+ ጨምር</button></div>`)}
-  ${card('🧪 የአዘገጃጀት መጠን (ለአንድ ሽያጭ) — ክፍያ ሲዘጋ ከክምችት በራስ-ሰር ይቀንሳል', `<select id="rc-item" onchange="window._forceStock=true;renderStock()" class="w-full rounded-xl px-2.5 py-1.5 text-xs font-bold mb-2">${MENU_ITEMS.map(m => `<option value="${m.id}" ${m.id === sel ? 'selected' : ''}>${esc(m.am)} (${esc(m.en)})</option>`).join('')}</select>
-  <div class="grid sm:grid-cols-2 gap-1.5">${ent.map(([id, v]) => `<label class="text-[11px] font-bold text-emerald-900 flex items-center gap-2"><span class="w-32 truncate">${esc(v.name)} (${esc(v.unit)})</span><input data-ing="${id}" type="number" step="any" value="${((invRecipes[sel] || {})[id]) || ''}" class="w-24 rounded-lg px-2 py-1"></label>`).join('') || '<p class="text-xs text-gray-500">መጀመሪያ የክምችት ዕቃ ይጨምሩ</p>'}</div>
-  ${(() => { const r = invRecipes[sel] || {}, m = MENU_ITEMS.find(x => x.id === sel), c = Object.entries(r).reduce((a, [k, q]) => a + q * ((invItems[k] || {}).cost || 0), 0); return Object.keys(r).length && m ? `<p class="text-[11px] mt-2 text-emerald-800 font-bold">ወጪ ግምት: ${c.toFixed(1)} ETB • ዋጋ ${m.price} • ትርፍ ≈ ${(m.price - c).toFixed(1)} ETB</p>` : ''; })()}
-  <button onclick="invSaveRecipe()" class="mt-2 brand-gradient text-white text-xs font-extrabold px-4 py-2 rounded-xl">💾 አዘገጃጀት አስቀምጥ</button>`)}
-  ${ccard('🕘 የቅርብ ጊዜ የክምችት እንቅስቃሴ', `<div class="text-[11px] space-y-0.5 max-h-48 overflow-y-auto">${Object.values(invLog).sort((a, b) => b.ts - a.ts).map(l => `<p><span class="text-gray-500">${new Date(l.ts).toLocaleString([], { hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' })}</span> ${esc((invItems[l.ing] || {}).name || l.ing)} <b class="${l.delta < 0 ? 'text-red-600' : 'text-emerald-700'}">${l.delta > 0 ? '+' : ''}${Number(l.delta).toFixed(1)}</b> — ${esc(l.reason)} (${esc(l.by)})</p>`).join('') || '<p class="text-gray-500">ገና የለም</p>'}</div>`)}`;
-  { const ae = document.activeElement; if (window._forceStock || !(ae && el.contains(ae) && ae.matches('input,select'))) setHtml(el, _h); window._forceStock = false; stockFilter(); }
-  const b = document.getElementById('badge-stock'); if (b) { b.textContent = low.length; b.classList.toggle('hidden', !low.length); }
-}
+
 function invAdd() { const n = document.getElementById('iv-name').value.trim(), u = document.getElementById('iv-unit').value.trim(); if (!n || !u) return showToast('⚠️ ስም እና መለኪያ ያስገቡ'); requireEmployee(() => { db.ref('inventory/items').push({ name: n, unit: u, qty: Number(document.getElementById('iv-qty').value) || 0, min: Number(document.getElementById('iv-min').value) || 0, cost: Number(document.getElementById('iv-cost').value) || 0 }); audit('stock_add', n); }); }
 function invAdj(id, sign) { const v = prompt((sign > 0 ? 'የገባ ብዛት (' : 'የሚቀነስ ብዛት (ብክነት/ማስተካከያ) (') + (invItems[id] || {}).unit + ')?'); const q = Number(v); if (!(q > 0)) return; const reason = sign > 0 ? 'ግዢ' : (prompt('ምክንያት?') || 'ማስተካከያ'); requireEmployee(() => { db.ref('inventory/items/' + id + '/qty').transaction(x => (Number(x) || 0) + sign * q); db.ref('inventory/log').push({ ts: Date.now(), ing: id, delta: sign * q, reason, by: curEmp.name }); audit('stock_adjust', `${(invItems[id] || {}).name} ${sign * q} ${reason}`); }); }
 function invDel(id) {
@@ -8611,7 +8645,7 @@ function renderStock() {
   <div class="grid sm:grid-cols-2 gap-1.5">${ent.map(([id, v]) => `<label class="text-[11px] font-bold text-emerald-900 flex items-center gap-2"><span class="w-32 truncate">${esc(v.name)} (${esc(v.unit)})</span><input data-ing="${id}" type="number" step="any" value="${((invRecipes[sel] || {})[id]) || ''}" class="w-24 rounded-lg px-2 py-1"></label>`).join('') || '<p class="text-xs text-gray-500">መጀመሪያ ዕቃ ይጨምሩ</p>'}</div>
   ${(() => { const r = invRecipes[sel] || {}, m = MENU_ITEMS.find(x => x.id === sel), c = Object.entries(r).reduce((a, [k, q]) => a + q * ((invItems[k] || {}).cost || 0), 0); return Object.keys(r).length && m ? `<p class="text-[11px] mt-2 text-emerald-800 font-bold">ወጪ ግምት: ${c.toFixed(1)} ETB • ዋጋ ${m.price} • ትርፍ ≈ ${(m.price - c).toFixed(1)} ETB</p>` : ''; })()}
   ${invEst[sel] ? '<p class="text-[11px] font-extrabold text-amber-800 bg-[#fdf4df] rounded-xl px-2.5 py-1.5 mb-1">⚠️ ይህ የተገመተ መጠን ነው — ከሼፍ ጋር አረጋግጠው አስተካክለው 💾 ያስቀምጡ</p>' : ''}<p class="text-[11px] text-gray-500 mt-1">ምግብ ሲሸጥ ከ🍳 ኪችን፣ መጠጥ ሲሸጥ ከ🍹 ባሬስታ ይቀነሳል።</p><button onclick="invSaveRecipe()" class="mt-2 brand-gradient text-white text-xs font-extrabold px-4 py-2 rounded-xl">💾 አስቀምጥ</button>`)}
-  ${card('🕘 የቅርብ ጊዜ የክምችት እንቅስቃሴ', `<div class="text-[11px] space-y-0.5 max-h-48 overflow-y-auto">${Object.values(invLog).sort((a, b) => b.ts - a.ts).map(l => `<p><span class="text-gray-500">${new Date(l.ts).toLocaleString([], { hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' })}</span> ${esc((invItems[l.ing] || {}).name || l.ing)} ${l.loc ? '(' + (LOC[l.loc] || l.loc) + ')' : ''} <b class="${l.delta < 0 ? 'text-red-600' : 'text-emerald-700'}">${l.delta > 0 ? '+' : ''}${Number(l.delta).toFixed(1)}</b> — ${esc(l.reason)} (${esc(l.by)})</p>`).join('') || '<p class="text-gray-500">ገና የለም</p>'}</div>`)}`;
+  ${ccard('🕘 የቅርብ ጊዜ የክምችት እንቅስቃሴ', `<div class="text-[11px] space-y-0.5 max-h-48 overflow-y-auto">${Object.values(invLog).sort((a, b) => b.ts - a.ts).map(l => `<p><span class="text-gray-500">${new Date(l.ts).toLocaleString([], { hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' })}</span> ${esc((invItems[l.ing] || {}).name || l.ing)} ${l.loc ? '(' + (LOC[l.loc] || l.loc) + ')' : ''} <b class="${l.delta < 0 ? 'text-red-600' : 'text-emerald-700'}">${l.delta > 0 ? '+' : ''}${Number(l.delta).toFixed(1)}</b> — ${esc(l.reason)} (${esc(l.by)})</p>`).join('') || '<p class="text-gray-500">ገና የለም</p>'}</div>`)}`;
   const ae = document.activeElement; if (window._forceStock || !(ae && el.contains(ae) && ae.matches('input,select'))) setHtml(el, _h); window._forceStock = false; stockFilter();
   const b = document.getElementById('badge-stock'); if (b) { b.textContent = low.length; b.classList.toggle('hidden', !low.length); }
 }
@@ -9126,9 +9160,14 @@ setInterval(() => { if (!estWatching && !window._serverSyncAvailable && db && ty
 <script>
 /* ===== AUTO-PRINT: every order that reaches kitchen / barista prints by itself ===== */
 const AP_FRESH = 180000; let apBase = null; const apQueue = []; let apBusy = false;
-function apMode() { try { const v = localStorage.getItem('darik_autoprint'); if (v) return v; } catch (e) {} return 'off'; }
+function apMode() {
+  try { const v = localStorage.getItem('darik_autoprint'); if (v) return v; } catch (e) {}
+  const r = new URLSearchParams(location.search).get('role'); // the kitchen / barista pages print their own tickets by default
+  return r === 'kitchen' ? 'kitchen' : r === 'barista' ? 'bar' : 'off';
+}
 function apSet(v) { try { localStorage.setItem('darik_autoprint', v); } catch (e) {} apBase = null; showToast(v === 'off' ? '🖨️ ራስ-ሰር ህትመት ጠፍቷል' : '🖨️ ራስ-ሰር ህትመት: ' + ({ kitchen: 'ኪችን', bar: 'ባሬስታ', both: 'ኪችን + ባሬስታ' })[v]); }
-function apEnqueue(html) { apQueue.push(html); if (!apBusy) apNext(); }
+const _EMO = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}\u{2190}-\u{21FF}]/gu;
+function apEnqueue(html) { apQueue.push(String(html).replace(_EMO, '')); if (!apBusy) apNext(); }
 function apNext() {
   const h = apQueue.shift(); if (!h) { apBusy = false; return; } apBusy = true;
   const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.appendChild(f);
@@ -9139,7 +9178,7 @@ function ticketHtml(o, st, items, tag) {
   const t = String(o.table), loc = t === 'Takeaway' ? '🛍️ TAKEAWAY' : t.includes('Deliver') ? '🛵 DELIVERY' : 'ጠረጴዛ #' + esc(t), stn = st === 'kitchen' ? '🍳 ኪችን' : '🍹 ባሬስታ';
   return `\x3chtml>\x3chead><meta charset="utf-8"><style>@page{margin:0}body{font-family:'Noto Sans Ethiopic',Arial,sans-serif;width:72mm;margin:0;padding:3mm;font-size:14px;color:#000}h2,h3,p{margin:2px 0}.loc{font-size:26px;font-weight:900}.it{font-size:18px;font-weight:800;margin-top:7px}.n{font-size:13px}.tag{background:#000;color:#fff;display:inline-block;padding:1px 6px;font-weight:800}hr{border:0;border-top:2px dashed #000;margin:6px 0}</style>\x3c/head>\x3cbody>
   <h2>DARIK COFFEE • ${stn}</h2>${tag ? '<p><span class="tag">' + esc(tag) + '</span></p>' : ''}<p class="loc">${loc}</p><p style="font-size:20px;font-weight:900">🎫 ${esc(o.id)}</p><p>${esc(o.createdAt || '')} ${o.createdBy ? '• 👤 ' + esc(o.createdBy) : ''}</p><hr>
-  ${items.map(i => `<div class="it">${i.qty}× ${esc(i.am)}</div><div class="n">${i.by ? '👤 ' + esc(i.by) : '📱 ደንበኛ/ካሸር'}${i.note ? ' — 📝 ' + esc(i.note) : ''}</div>`).join('')}${o.note ? '<hr><div class="n">📝 ' + esc(o.note) + '</div>' : ''}<hr><div class="it">☐ ተወሰደ &nbsp; ☐ ደርሷል</div><p>${new Date().toLocaleString()}</p>\x3c/body>\x3c/html>`;
+  ${items.map(i => `<div class="it">${i.qty}× ${esc(i.am)}</div><div class="n">${i.by ? '👤 ' + esc(i.by) : '📱 ደንበኛ/ካሸር'}${i.note ? ' — 📝 ' + esc(i.note) : ''}</div>`).join('')}${o.note ? '<hr><div class="n">📝 ' + esc(o.note) + '</div>' : ''}<hr><div class="it">[&nbsp;&nbsp;&nbsp;] ተወሰደ &nbsp; [&nbsp;&nbsp;&nbsp;] ደርሷል</div><p>${new Date().toLocaleString()}</p>\x3c/body>\x3c/html>`;
 }
 function confirmedOrderPaperHtml(o, mode, explicitItems) {
   const t = String(o.table);
@@ -10812,5 +10851,347 @@ setInterval(async () => {
   window.populatePaymentAccountsForm();
 })();
 </script>
+<script id="smart-growth">
+(function(){
+'use strict';
+/* ---------- calendars (pure functions, no network) ---------- */
+function jdnG(y,m,d){const a=Math.floor((14-m)/12),yy=y+4800-a,mm=m+12*a-3;return d+Math.floor((153*mm+2)/5)+365*yy+Math.floor(yy/4)-Math.floor(yy/100)+Math.floor(yy/400)-32045;}
+function gOfJdn(j){const a=j+32044,b=Math.floor((4*a+3)/146097),c=a-Math.floor(146097*b/4),d=Math.floor((4*c+3)/1461),e=c-Math.floor(1461*d/4),m=Math.floor((5*e+2)/153);return {y:100*b+d-4800+Math.floor(m/10),m:m+3-12*Math.floor(m/10),d:e-Math.floor((153*m+2)/5)+1};}
+function jdnEC(y,m,d){return 1724221+365*(y-1)+Math.floor(y/4)+30*(m-1)+(d-1);}
+function ecToG(y,m,d){const g=gOfJdn(jdnEC(y,m,d));return new Date(g.y,g.m-1,g.d);}
+function gToEC(date){const J=jdnG(date.getFullYear(),date.getMonth()+1,date.getDate());let y=date.getFullYear()-9;while(jdnEC(y+1,1,1)<=J)y++;const n=J-jdnEC(y,1,1);return {y,m:Math.floor(n/30)+1,d:n%30+1};}
+function easterOrthodox(y){const a=y%4,b=y%7,c=y%19,d=(19*c+15)%30,e=(2*a+4*b-d+34)%7,m=Math.floor((d+e+114)/31),dd=((d+e+114)%31)+1;return new Date(y,m-1,dd+13);} // Julian -> Gregorian (+13 days, valid 1900-2099)
+function islamicDates(from,days){const out=[];let f;try{f=new Intl.DateTimeFormat('en-u-ca-islamic-umalqura',{day:'numeric',month:'numeric',year:'numeric'});}catch(e){return out;}
+  for(let i=0;i<days;i++){const dt=new Date(from.getFullYear(),from.getMonth(),from.getDate()+i);const p=f.formatToParts(dt),m=+p.find(x=>x.type==='month').value,d=+p.find(x=>x.type==='day').value;
+    if(m===10&&d===1)out.push({k:'eidfitr',date:dt});if(m===12&&d===10)out.push({k:'eidadha',date:dt});if(m===3&&d===12)out.push({k:'mawlid',date:dt});}return out;}
+
+/* ---------- holidays ---------- */
+const HOL_TPL={
+ enkutatash:{am:'እንቁጣጣሽ (አዲስ ዓመት)',anim:'flowers',theme:'flag',title:'እንኳን ለአዲስ ዓመት አደረሳችሁ!',msg:'መልካም አዲስ ዓመት! አዲሱ ዓመት የደስታ፣ የጤና እና የብልጽግና ይሁንላችሁ። ከዳሪክ ቡና ልዩ የበዓል ጋባዥ።'},
+ meskel:{am:'መስቀል',anim:'stars',theme:'flag',title:'እንኳን ለመስቀል በዓል አደረሳችሁ!',msg:'የመስቀል በዓል የሰላም እና የደስታ ይሁንላችሁ። ለበዓሉ ልዩ የቡና እና የምግብ ምርጫዎቻችንን ይጎብኙ።'},
+ gena:{am:'ገና (ልደት)',anim:'stars',theme:'night',title:'እንኳን ለልደት በዓል አደረሳችሁ!',msg:'መልካም ገና! ከቤተሰብ እና ከወዳጅ ጋር በዳሪክ ቡና ሞቅ ያለ ቡና ይጠጡ።'},
+ timket:{am:'ጥምቀት',anim:'confetti',theme:'flag',title:'እንኳን ለጥምቀት በዓል አደረሳችሁ!',msg:'መልካም ጥምቀት! የበዓሉ በረከት ይደርብን። ልዩ የበዓል ምርጫዎች ዛሬ አሉን።'},
+ adwa:{am:'የዓድዋ ድል በዓል',anim:'confetti',theme:'flag',title:'እንኳን ለዓድዋ ድል በዓል አደረሳችሁ!',msg:'የነፃነት እና የአንድነት ምልክት የሆነውን የዓድዋ ድል እናስታውሳለን።'},
+ hudade:{am:'ዐቢይ ጾም መጀመሪያ',anim:'none',theme:'gold',title:'የጾም ምግቦች ተዘጋጅተዋል',msg:'ዐቢይ ጾም ተጀምሯል። ሰፊ የጾም ምግብ እና መጠጥ ምርጫዎች አሉን።'},
+ siklet:{am:'ስቅለት',anim:'none',theme:'night',title:'የስቅለት ዕለት — የጾም ምግቦች',msg:'የስቅለት ዕለት የጾም ምግቦችን ብቻ እናቀርባለን።'},
+ fasika:{am:'ትንሣኤ (ፋሲካ)',anim:'balloons',theme:'flag',title:'እንኳን ለትንሣኤ በዓል አደረሳችሁ!',msg:'ክርስቶስ ተነሳ! ለበዓሉ ልዩ የቡና እና የምግብ ምርጫዎቻችንን ይሞክሩ።'},
+ ginbot20:{am:'የደርግ ውድቀት ቀን (ግንቦት 20)',anim:'confetti',theme:'flag',title:'ግንቦት 20',msg:'ለዛሬ ልዩ ጋባዥ አዘጋጅተናል።'},
+ eidfitr:{am:'ኢድ አል ፈጥር',anim:'stars',theme:'gold',title:'ኢድ ሙባረክ!',msg:'እንኳን ለኢድ አል ፈጥር አደረሳችሁ! ከቤተሰብ ጋር ጣፋጭ ጊዜ በዳሪክ ቡና።',approx:1},
+ eidadha:{am:'ኢድ አል አድሃ (አረፋ)',anim:'stars',theme:'gold',title:'ኢድ ሙባረክ!',msg:'እንኳን ለኢድ አል አድሃ አደረሳችሁ! ለበዓሉ ልዩ ጋባዥ አለን።',approx:1},
+ mawlid:{am:'መውሊድ',anim:'stars',theme:'gold',title:'መልካም መውሊድ!',msg:'እንኳን ለመውሊድ በዓል አደረሳችሁ!',approx:1},
+ newyear:{am:'የአውሮፓውያን አዲስ ዓመት',anim:'confetti',theme:'gold',title:'Happy New Year!',msg:'መልካም አዲስ ዓመት! ለአዲሱ ዓመት መጀመሪያ ልዩ ጋባዥ።'},
+ valentine:{am:'የፍቅረኛሞች ቀን',anim:'hearts',theme:'rose',title:'መልካም የፍቅረኛሞች ቀን!',msg:'ለሁለት ጥምር ቅናሽ — ከሚወዱት ሰው ጋር ቡና ይጠጡ።'},
+ women:{am:'የሴቶች ቀን (መጋቢት 29)',anim:'flowers',theme:'rose',title:'መልካም የሴቶች ቀን!',msg:'የሴቶች ቀን ልዩ ጋባዥ አዘጋጅተናል።'},
+ labour:{am:'የሠራተኞች ቀን',anim:'confetti',theme:'gold',title:'መልካም የሠራተኞች ቀን!',msg:'ለሁሉም ሠራተኞች እናመሰግናለን።'}
+};
+const ymd=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+function holidaysBetween(from,days){
+  const start=new Date(from.getFullYear(),from.getMonth(),from.getDate()),end=new Date(start.getFullYear(),start.getMonth(),start.getDate()+days),out=[];
+  const add=(k,date)=>{if(date>=start&&date<=end)out.push(Object.assign({key:k,date},HOL_TPL[k]));};
+  for(let ey=start.getFullYear()-9;ey<=start.getFullYear()-6;ey++){
+    add('enkutatash',ecToG(ey,1,1));add('meskel',ecToG(ey,1,17));add('gena',ecToG(ey,4,29));add('timket',ecToG(ey,5,11));add('adwa',ecToG(ey,6,23));add('ginbot20',ecToG(ey,9,20));add('women',ecToG(ey,7,29));
+  }
+  for(let y=start.getFullYear();y<=end.getFullYear();y++){
+    const e=easterOrthodox(y);add('fasika',e);add('siklet',new Date(e.getFullYear(),e.getMonth(),e.getDate()-2));add('hudade',new Date(e.getFullYear(),e.getMonth(),e.getDate()-55));
+    add('newyear',new Date(y,0,1));add('valentine',new Date(y,1,14));add('labour',new Date(y,4,1));
+  }
+  islamicDates(start,days+1).forEach(x=>add(x.k,x.date));
+  const seen=new Set();return out.filter(h=>{const k=h.key+ymd(h.date);if(seen.has(k))return false;seen.add(k);return true;}).sort((a,b)=>a.date-b.date);
+}
+function inLent(d){const y=d.getFullYear();for(const yy of [y-1,y]){const e=easterOrthodox(yy);const s=new Date(e.getFullYear(),e.getMonth(),e.getDate()-55);if(d>=s&&d<e)return true;}return false;}
+const THEMES={flag:['#047857','#d4a017','#b91c1c'],gold:['#3a2a20','#c8a24a','#3a2a20'],night:['#0f172a','#1e3a8a','#0f172a'],rose:['#9f1239','#e11d48','#9f1239']};
+const ANIMS=[['none','ያለ አኒሜሽን'],['confetti','ኮንፈቲ (ቀለማት)'],['flowers','አደይ አበባ (እንቁጣጣሽ)'],['stars','ኮከቦች'],['balloons','ፊኛዎች'],['beans','ቡና ፍሬዎች'],['hearts','ልቦች']];
+/* ---------- campaigns: data ---------- */
+const $=id=>document.getElementById(id);
+const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const NA=a=>Array.isArray(a)?a:(a&&typeof a==='object'?Object.values(a):[]);
+const fmt=n=>Math.round(Number(n)||0).toLocaleString('en-US');
+function campaigns(){const hs=(typeof sharedState!=='undefined'&&sharedState.houseSpecial)||{};return NA(hs.campaigns).filter(c=>c&&c.id);}
+function campState(c,now=Date.now()){if(!c.on)return 'off';if(now<c.startTs)return 'soon';if(now>c.endTs)return 'past';return 'live';}
+function saveCampaigns(list){
+  const hs=sharedState.houseSpecial=Object.assign({},typeof DEFAULT_HOUSE_SPECIAL!=='undefined'?DEFAULT_HOUSE_SPECIAL:{},sharedState.houseSpecial||{});
+  hs.campaigns=list;return Promise.resolve(saveSharedState());
+}
+const toInput=ts=>{const d=new Date(ts);return ymd(d)+'T'+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
+let cpEdit=null;
+function cpNew(pre){const n=Date.now();cpEdit=Object.assign({id:'cp_'+n.toString(36)+Math.random().toString(36).slice(2,5),title:'',msg:'',anim:'confetti',theme:'gold',mode:'both',startTs:n,endTs:n+3*864e5,on:true},pre||{});renderCampaignsAdmin(true);const el=$('live-campaigns');if(el&&el.scrollIntoView)el.scrollIntoView({behavior:'smooth',block:'start'});}
+function cpEditId(id){const c=campaigns().find(x=>x.id===id);if(c){cpEdit=Object.assign({},c);renderCampaignsAdmin(true);}}
+function cpCancel(){cpEdit=null;renderCampaignsAdmin(true);}
+async function cpSave(){
+  if(!cpEdit)return;
+  const g=i=>($(i)||{}).value,title=String(g('cp-title')||'').trim(),msg=String(g('cp-msg')||'').trim();
+  const s=new Date(g('cp-start')).getTime(),e=new Date(g('cp-end')).getTime();
+  if(!title)return showToast('እባክዎ የዘመቻ ርዕስ ይጻፉ');
+  if(!(s>0)||!(e>0))return showToast('እባክዎ የመጀመሪያ እና የመጨረሻ ቀን ይምረጡ');
+  if(e<=s)return showToast('የመጨረሻ ቀን ከመጀመሪያ ቀን በኋላ መሆን አለበት');
+  const c=Object.assign({},cpEdit,{title,msg,anim:g('cp-anim'),theme:g('cp-theme'),mode:g('cp-mode'),startTs:s,endTs:e,on:!!($('cp-on')||{}).checked,updatedAt:Date.now()});
+  const list=campaigns().filter(x=>x.id!==c.id);list.unshift(c);
+  const r=await saveCampaigns(list);cpEdit=null;
+  showToast(r&&r.ok===false?'ዘመቻው አልተቀመጠም — ኢንተርኔት ያረጋግጡ':'ዘመቻው ተቀምጧል');renderCampaignsAdmin(true);
+}
+async function cpDel(id){if(!confirm('ይህ ዘመቻ ይሰረዝ?'))return;await saveCampaigns(campaigns().filter(x=>x.id!==id));showToast('ዘመቻው ተሰርዟል');renderCampaignsAdmin(true);}
+async function cpToggle(id){await saveCampaigns(campaigns().map(x=>x.id===id?Object.assign({},x,{on:!x.on}):x));renderCampaignsAdmin(true);}
+function cpPreview(id){const c=id?campaigns().find(x=>x.id===id):cpEdit;if(!c)return;showCard(c,true);runAnim(c.anim,7000);showBanner(c,true);}
+/* ---------- campaigns: admin UI (owner, live page) ---------- */
+const STATE_CH={live:['ንቁ','#059669'],soon:['የታቀደ','#d97706'],past:['አልፏል','#6b7280'],off:['ጠፍቷል','#9ca3af']};
+function renderCampaignsAdmin(force){
+  const host=$('live-campaigns');if(!host)return;
+  const ae=document.activeElement;if(!force&&ae&&host.contains(ae)&&/INPUT|TEXTAREA|SELECT/.test(ae.tagName))return;
+  const list=campaigns().sort((a,b)=>b.startTs-a.startTs);
+  const row=c=>{const st=campState(c),ch=STATE_CH[st];return `<div class="rounded-2xl bg-[#f7efe3] p-3 text-xs"><div class="flex items-start justify-between gap-2"><div class="min-w-0"><b class="text-sm">${E(c.title)}</b><p class="text-gray-600 mt-0.5">${E(new Date(c.startTs).toLocaleString())} → ${E(new Date(c.endTs).toLocaleString())}</p></div><span class="shrink-0 rounded-lg px-2 py-0.5 font-extrabold text-white" style="background:${ch[1]}">${ch[0]}</span></div><div class="flex flex-wrap gap-1.5 mt-2"><button onclick="cpPreview('${c.id}')" class="bg-white rounded-lg px-2.5 py-1.5 font-bold">አሳይ</button><button onclick="cpEditId('${c.id}')" class="bg-white rounded-lg px-2.5 py-1.5 font-bold">አስተካክል</button><button onclick="cpToggle('${c.id}')" class="bg-white rounded-lg px-2.5 py-1.5 font-bold">${c.on?'አጥፋ':'አብራ'}</button><button onclick="cpDel('${c.id}')" class="text-red-600 rounded-lg px-2.5 py-1.5 font-bold">ሰርዝ</button></div></div>`;};
+  const sel=(id,opts,v)=>`<select id="${id}" class="w-full rounded-xl px-3 py-2 text-xs font-bold bg-[#f5ede0]">${opts.map(o=>`<option value="${o[0]}" ${o[0]===v?'selected':''}>${o[1]}</option>`).join('')}</select>`;
+  const form=cpEdit?`<div class="rounded-2xl ring-2 ring-emerald-800 p-3 mt-3 space-y-2 text-xs"><b class="text-sm">${campaigns().some(x=>x.id===cpEdit.id)?'ዘመቻ አስተካክል':'አዲስ ዘመቻ'}</b>
+    <input id="cp-title" value="${E(cpEdit.title)}" placeholder="ርዕስ (ለምሳሌ፦ እንኳን ለገና አደረሳችሁ)" class="w-full rounded-xl px-3 py-2 font-bold bg-[#f5ede0]">
+    <textarea id="cp-msg" rows="3" placeholder="መልዕክት (ለደንበኛ የሚታይ፤ ቅናሹን በቃላት ይጻፉ)" class="w-full rounded-xl px-3 py-2 font-bold bg-[#f5ede0]">${E(cpEdit.msg)}</textarea>
+    <div class="grid grid-cols-2 gap-2"><label class="block">መጀመሪያ<input id="cp-start" type="datetime-local" value="${toInput(cpEdit.startTs)}" class="w-full rounded-xl px-2 py-2 font-bold bg-[#f5ede0]"></label><label class="block">መጨረሻ<input id="cp-end" type="datetime-local" value="${toInput(cpEdit.endTs)}" class="w-full rounded-xl px-2 py-2 font-bold bg-[#f5ede0]"></label></div>
+    <div class="grid grid-cols-3 gap-2"><label class="block">አኒሜሽን${sel('cp-anim',ANIMS,cpEdit.anim)}</label><label class="block">ቀለም${sel('cp-theme',[['gold','ወርቃማ'],['flag','አረንጓዴ-ቢጫ-ቀይ'],['night','ሌሊት (ሰማያዊ)'],['rose','ሮዝ']],cpEdit.theme)}</label><label class="block">አቀራረብ${sel('cp-mode',[['both','ባነር + ካርድ'],['banner','ባነር ብቻ'],['card','ካርድ ብቻ']],cpEdit.mode)}</label></div>
+    <label class="flex items-center gap-2 font-bold"><input id="cp-on" type="checkbox" ${cpEdit.on?'checked':''}> ዘመቻው ንቁ ይሁን</label>
+    <div class="flex flex-wrap gap-2"><button onclick="cpSave()" class="brand-gradient text-white font-extrabold px-4 py-2.5 rounded-xl">አስቀምጥ</button><button onclick="cpPreview()" class="bg-[#f5ede0] font-extrabold px-4 py-2.5 rounded-xl">ቅድመ እይታ</button><button onclick="cpCancel()" class="font-extrabold px-4 py-2.5 rounded-xl">ተው</button></div></div>`:'';
+  const html=`<div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm"><div class="flex flex-wrap items-center justify-between gap-2 mb-3"><h3 class="text-sm font-extrabold text-emerald-950">የበዓል እና የልዩ ቅናሽ ዘመቻዎች (በደንበኛ ገጽ ላይ)</h3><button onclick="cpNew()" class="brand-gradient text-white text-xs font-extrabold px-3.5 py-2 rounded-xl">አዲስ ዘመቻ</button></div>
+    <p class="text-[11px] text-gray-500 mb-2">ባነር፣ የሰላምታ ካርድ እና ከላይ የሚወርዱ አኒሜሽኖች በተያዘው ጊዜ ብቻ በደንበኛ ገጽ ላይ ይታያሉ፤ ጊዜው ሲያልፍ በራሱ ይጠፋሉ። ዋጋ አይቀየርም (ቅናሹን በመልዕክቱ ይግለጹ)።</p>
+    <div class="space-y-2">${list.length?list.map(row).join(''):'<p class="text-xs text-gray-500">ገና ዘመቻ የለም። ከላይ "አዲስ ዘመቻ" ይጫኑ ወይም ከአማካሪው የበዓል ጥቆማ ይጠቀሙ።</p>'}</div>${form}</div>`;
+  if(host._h!==html){host._h=html;host.innerHTML=html;}
+}
+/* ---------- campaigns: customer side (banner + card + overlay animation) ---------- */
+function themeGrad(t){const c=THEMES[t]||THEMES.gold;return `linear-gradient(90deg,${c[0]},${c[1]},${c[2]})`;}
+function dismissed(k){try{return sessionStorage.getItem(k)==='1';}catch(e){return false;}}
+function setDismissed(k){try{sessionStorage.setItem(k,'1');}catch(e){}}
+function showBanner(c,force){
+  let b=$('cp-banner');
+  if(!c||(!force&&(dismissed('cp_b_'+c.id)||c.mode==='card'))){if(b){b.remove();document.body.style.paddingTop='';}return;}
+  if(!b){b=document.createElement('div');b.id='cp-banner';document.body.appendChild(b);}
+  b.style.cssText='position:fixed;top:0;left:0;right:0;z-index:70;color:#fff;font-weight:800;font-size:13px;padding:calc(8px + env(safe-area-inset-top)) 44px 8px 14px;text-align:center;background:'+themeGrad(c.theme)+';box-shadow:0 6px 18px -8px rgba(0,0,0,.45);text-shadow:0 1px 2px rgba(0,0,0,.35)';
+  b.innerHTML='<span>'+E(c.title)+(c.msg?' — '+E(c.msg):'')+'</span><button aria-label="ዝጋ" style="position:absolute;right:8px;top:calc(4px + env(safe-area-inset-top));width:32px;height:32px;border:0;background:rgba(255,255,255,.2);color:#fff;border-radius:50%;font-size:18px;line-height:1">&times;</button>';
+  b.querySelector('button').onclick=()=>{setDismissed('cp_b_'+c.id);b.remove();document.body.style.paddingTop='';};
+  document.body.style.paddingTop=b.offsetHeight+'px';
+}
+function showCard(c,force){
+  if(!c||(!force&&(dismissed('cp_c_'+c.id)||c.mode==='banner')))return;
+  const old=$('cp-card');if(old)old.remove();
+  const w=document.createElement('div');w.id='cp-card';w.style.cssText='position:fixed;inset:0;z-index:9996;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(20,12,8,.55);backdrop-filter:blur(2px)';
+  w.innerHTML='<div style="max-width:420px;width:100%;border-radius:26px;overflow:hidden;background:#fffaf2;box-shadow:0 30px 70px -20px rgba(0,0,0,.6);text-align:center"><div style="height:10px;background:'+themeGrad(c.theme)+'"></div><div style="padding:26px 22px 22px"><h2 style="font-size:22px;font-weight:900;color:#211510;margin:0 0 10px">'+E(c.title)+'</h2><p style="font-size:15px;line-height:1.6;color:#4a3426;margin:0 0 18px">'+E(c.msg)+'</p><button id="cp-card-ok" style="border:0;border-radius:14px;padding:12px 26px;font-weight:900;font-size:14px;color:#fff;background:#211510">እሺ፣ አመሰግናለሁ</button><p style="font-size:11px;color:#8a7a6a;margin:12px 0 0">ዳሪክ ቡና</p></div></div>';
+  document.body.appendChild(w);
+  const close=()=>{setDismissed('cp_c_'+c.id);w.remove();};w.onclick=e=>{if(e.target===w)close();};$('cp-card-ok').onclick=close;
+}
+let animBusy=false;
+function runAnim(kind,ms){
+  if(!kind||kind==='none'||animBusy)return;
+  if(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  animBusy=true;
+  const cv=document.createElement('canvas');cv.style.cssText='position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:9997';document.body.appendChild(cv);
+  const dpr=Math.min(window.devicePixelRatio||1,2),W=cv.width=innerWidth*dpr,H=cv.height=innerHeight*dpr,ctx=cv.getContext&&cv.getContext('2d');
+  if(!ctx){cv.remove();animBusy=false;return;}
+  const N=Math.min(70,Math.max(24,Math.floor(innerWidth/12))),COL=['#c8a24a','#059669','#dc2626','#2563eb','#f59e0b','#ffffff'],P=[];
+  const rise=kind==='balloons'||kind==='hearts';
+  for(let i=0;i<N;i++)P.push({x:Math.random()*W,y:rise?H+Math.random()*H*.6:-Math.random()*H*.8,vx:(Math.random()-.5)*.8*dpr,vy:(rise?-1:1)*(.9+Math.random()*1.6)*dpr,s:(6+Math.random()*9)*dpr,a:Math.random()*6.28,va:(Math.random()-.5)*.08,c:COL[i%COL.length],ph:Math.random()*6.28});
+  const t0=performance.now();
+  const star=(x,y,r)=>{ctx.beginPath();for(let k=0;k<10;k++){const rr=k%2?r*.45:r,an=-Math.PI/2+k*Math.PI/5;ctx.lineTo(x+Math.cos(an)*rr,y+Math.sin(an)*rr);}ctx.closePath();ctx.fill();};
+  function frame(now){
+    const t=now-t0;if(t>ms){cv.remove();animBusy=false;return;}
+    ctx.clearRect(0,0,W,H);ctx.globalAlpha=t>ms-1200?Math.max(0,(ms-t)/1200):1;
+    P.forEach(p=>{
+      p.x+=p.vx+Math.sin((t/700)+p.ph)*.5*dpr;p.y+=p.vy;p.a+=p.va;
+      if(!rise&&p.y>H+20){p.y=-20;p.x=Math.random()*W;} if(rise&&p.y<-40){p.y=H+20;p.x=Math.random()*W;}
+      ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.a);
+      if(kind==='confetti'){ctx.fillStyle=p.c;ctx.fillRect(-p.s/2,-p.s/4,p.s,p.s/2);}
+      else if(kind==='flowers'){ctx.fillStyle='#f5c518';for(let k=0;k<8;k++){ctx.rotate(Math.PI/4);ctx.beginPath();ctx.ellipse(0,p.s*.55,p.s*.22,p.s*.5,0,0,6.28);ctx.fill();}ctx.fillStyle='#8a4b12';ctx.beginPath();ctx.arc(0,0,p.s*.28,0,6.28);ctx.fill();}
+      else if(kind==='stars'){ctx.globalAlpha*=.55+.45*Math.sin(t/260+p.ph);ctx.fillStyle='#e8c15a';star(0,0,p.s*.8);}
+      else if(kind==='balloons'){ctx.rotate(-p.a);ctx.fillStyle=p.c;ctx.beginPath();ctx.ellipse(0,0,p.s*.7,p.s*.9,0,0,6.28);ctx.fill();ctx.strokeStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.moveTo(0,p.s*.9);ctx.lineTo(0,p.s*2.2);ctx.stroke();}
+      else if(kind==='beans'){ctx.fillStyle='#5b3a24';ctx.beginPath();ctx.ellipse(0,0,p.s*.5,p.s*.75,0,0,6.28);ctx.fill();ctx.strokeStyle='#2f1c10';ctx.lineWidth=1.5*dpr;ctx.beginPath();ctx.moveTo(0,-p.s*.7);ctx.quadraticCurveTo(p.s*.25,0,0,p.s*.7);ctx.stroke();}
+      else if(kind==='hearts'){ctx.rotate(-p.a);ctx.fillStyle=p.c==='#ffffff'?'#fb7185':'#e11d48';const s=p.s*.55;ctx.beginPath();ctx.moveTo(0,s*.4);ctx.bezierCurveTo(-s*1.2,-s*.4,-s*.6,-s*1.3,0,-s*.5);ctx.bezierCurveTo(s*.6,-s*1.3,s*1.2,-s*.4,0,s*.4);ctx.fill();}
+      ctx.restore();
+    });
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+function cpCustomerTick(){
+  if(typeof currentTab==='undefined'||currentTab!=='customer')return;
+  const live=campaigns().filter(c=>campState(c)==='live').sort((a,b)=>b.startTs-a.startTs);
+  const c=live[0];showBanner(c||null,false);
+  if(c){showCard(c,false);if(!dismissed('cp_a_'+c.id)){setDismissed('cp_a_'+c.id);runAnim(c.anim,8000);}}
+}
+/* ---------- smart advisor (free, runs in the browser, uses only this cafe's own data) ---------- */
+let advAt=0,advBusy=false,advLast=null;
+const WD=['እሑድ','ሰኞ','ማክሰኞ','ረቡዕ','ሐሙስ','አርብ','ቅዳሜ'];
+function advAnalyze(orders,fin,now){
+  const DAY=864e5,t0=new Date(now.getFullYear(),now.getMonth(),now.getDate()).getTime();
+  const key=ts=>ymd(new Date(ts)),days=[];for(let i=27;i>=0;i--)days.push(key(t0-i*DAY));
+  const D={};days.forEach(k=>D[k]={s:0,n:0,e:0});
+  const prod={},pairs={},hours=new Array(24).fill(0),src={},phones={};let sales=0,cnt=0,guests=0,gN=0;
+  orders.forEach(o=>{const ts=o.paidTs||o.createdTs,k=key(ts);if(!D[k])return;const tot=Number(o.total)||0;D[k].s+=tot;D[k].n++;sales+=tot;cnt++;
+    hours[new Date(o.createdTs||ts).getHours()]++;const sc=o.source||'Customer';src[sc]=(src[sc]||0)+1;if(o.guestCount>0){guests+=o.guestCount;gN++;}
+    const ph=String(o.phone||'').replace(/\D/g,'');if(ph.length>=9)phones[ph]=(phones[ph]||0)+1;
+    const names=[];const recent=(t0-ts)<14*DAY;
+    NA(o.items).forEach(i=>{if(!i||i.cat==='service')return;const n=i.am||i.en||i.id,q=Number(i.qty)||1,r=prod[n]=prod[n]||{id:i.id,n,q14:0,qp:0,rev:0,price:Number(i.price)||0,cat:i.cat};
+      if(recent){r.q14+=q;r.rev+=(Number(i.price)||0)*q;}else r.qp+=q;if(!names.includes(n))names.push(n);});
+    for(let a=0;a<names.length;a++)for(let b=a+1;b<names.length;b++){const p=[names[a],names[b]].sort().join('||');pairs[p]=(pairs[p]||0)+1;}});
+  keysOf(fin).forEach(k=>{if(D[k])Object.values((fin[k]||{}).expenses||{}).forEach(e=>{D[k].e+=Number(e&&e.amt)||0;});});
+  const first=days.findIndex(k=>D[k].n>0),active=first<0?[]:days.slice(first);
+  const sum=(arr)=>arr.reduce((a,k)=>a+D[k].s,0),l7=sum(days.slice(-7)),p7=sum(days.slice(-14,-7));
+  const wd=[0,0,0,0,0,0,0],wc=[0,0,0,0,0,0,0];active.forEach(k=>{const d=new Date(k+'T00:00:00').getDay();wd[d]+=D[k].s;wc[d]++;});
+  const wavg=wd.map((v,i)=>wc[i]?v/wc[i]:null),mean=active.length?sales/active.length:0;
+  const idx=wavg.map(v=>v==null||!mean?1:v/mean);
+  const base=active.length>=7?sum(days.slice(-Math.min(14,active.length)))/Math.min(14,active.length):mean;
+  const plan=[];for(let i=1;i<=7;i++){const d=new Date(t0+i*DAY);plan.push({date:d,fc:base*idx[d.getDay()]});}
+  const repeat=Object.values(phones).filter(v=>v>=2).length,uniq=Object.keys(phones).length;
+  const expTotal=days.reduce((a,k)=>a+D[k].e,0);
+  return {D,days,active,sales,cnt,l7,p7,wavg,mean,idx,plan,prod,pairs,hours,src,repeat,uniq,avgTicket:cnt?sales/cnt:0,avgGuests:gN?guests/gN:0,expTotal,gN};
+}
+function keysOf(o){return o&&typeof o==='object'?Object.keys(o):[];}
+function advRecs(A,now,ctx){
+  const R=[],push=(lvl,title,why,act)=>R.push({lvl,title,why,act});
+  const enough=A.active.length>=7&&A.cnt>=20;
+  if(!enough)push('info','መረጃ እየተሰበሰበ ነው',`ጠንካራ ምክር ለመስጠት ቢያንስ 7 ቀን እና 20 የተከፈሉ ትዕዛዞች ያስፈልጋሉ (አሁን፦ ${A.active.length} ቀን፣ ${A.cnt} ትዕዛዝ)። እስከዚያ የበዓል ጥቆማዎች ብቻ ይታያሉ።`);
+  if(enough){
+    if(A.p7>0){const ch=(A.l7-A.p7)/A.p7*100;
+      if(ch<=-15)push('high','ሽያጭ ቀንሷል',`ባለፉት 7 ቀን ${fmt(A.l7)} ETB ሲሆን ከቀደመው 7 ቀን (${fmt(A.p7)}) በ${Math.abs(Math.round(ch))}% ዝቅ ብሏል።`,{label:'የማስተዋወቂያ ዘመቻ ፍጠር',pre:{title:'ልዩ የሳምንት ጋባዥ',msg:'በዚህ ሳምንት ለሁሉም ደንበኞቻችን ልዩ ጋባዥ አዘጋጅተናል — ይጎብኙን!',anim:'beans',theme:'gold'}});
+      else if(ch>=15)push('good','ሽያጭ እያደገ ነው',`ባለፉት 7 ቀን ${fmt(A.l7)} ETB — ከቀደመው ሳምንት በ${Math.round(ch)}% ጨምሯል። ዋና ዋና ምርቶች ክምችት በቂ መሆኑን ያረጋግጡ።`);}
+    const best=A.wavg.map((v,i)=>[i,v]).filter(x=>x[1]!=null).sort((a,b)=>b[1]-a[1]),weak=best[best.length-1];
+    if(best.length>=4&&weak[1]<A.mean*0.7)push('mid',`${WD[weak[0]]} ደካማ ቀን ነው`,`በ${WD[weak[0]]} አማካይ ሽያጭ ${fmt(weak[1])} ETB ሲሆን ከጠቅላላ አማካይ (${fmt(A.mean)}) 30%+ በታች ነው።`,{label:`${WD[weak[0]]} ልዩ ቅናሽ ዘመቻ`,pre:{title:`${WD[weak[0]]} ልዩ ቅናሽ`,msg:`በየ${WD[weak[0]]} ልዩ ጋባዥ አለን — ይምጡና ይጠቀሙ!`,anim:'confetti',theme:'gold'}});
+    if(best.length>=4)push('info',`${WD[best[0][0]]} ከፍተኛ ቀን ነው`,`አማካይ ${fmt(best[0][1])} ETB። በዚህ ቀን በቂ ሠራተኛ እና ክምችት ይዘጋጁ።`);
+    const hr=A.hours.map((v,h)=>[h,v]),open=hr.filter(x=>x[1]>0);
+    if(open.length>=6){const pk=[...open].sort((a,b)=>b[1]-a[1])[0];push('info','የሰዓት ጫፍ',`ከፍተኛ የትዕዛዝ ሰዓት ${pk[0]}:00–${pk[0]+1}:00 ነው። በዚህ ሰዓት ኪችን እና ባሬስታ ሙሉ ሠራተኛ ይኑራቸው።`);
+      const mid=open.filter(x=>x[0]>=Math.min(...open.map(o=>o[0]))+2&&x[0]<=Math.max(...open.map(o=>o[0]))-2),q=[...mid].sort((a,b)=>a[1]-b[1])[0];
+      if(q&&q[1]<pk[1]*0.35)push('mid','የሽያጭ ጸጥታ ሰዓት',`${q[0]}:00–${q[0]+1}:00 አካባቢ ትዕዛዝ በጣም ዝቅተኛ ነው። "የደስታ ሰዓት" ቅናሽ ሊሞክሩ ይችላሉ።`,{label:'የደስታ ሰዓት ዘመቻ',pre:{title:`የደስታ ሰዓት ${q[0]}:00–${q[0]+2}:00`,msg:`ከ${q[0]}:00 እስከ ${q[0]+2}:00 ልዩ ጋባዥ — ቡናዎን አብረው ይጠጡ።`,anim:'beans',theme:'gold'}});}
+    const P=Object.values(A.prod);P.sort((a,b)=>b.rev-a.rev);
+    if(P.length>=3)push('good','ኮኮብ ምርቶች',`ባለፉት 14 ቀን ከፍተኛ ገቢ ያመጡት፦ ${P.slice(0,3).map(p=>p.n+' ('+fmt(p.rev)+')').join('፣ ')}። ከሜኑ ፊት ያስቀምጧቸው፣ ክምችታቸውንም አይጉድሉ።`);
+    const rising=P.filter(p=>p.q14>=5&&p.qp>0&&p.q14>=p.qp*1.3).slice(0,3),falling=P.filter(p=>p.qp>=5&&p.q14<=p.qp*0.6).slice(0,3);
+    if(rising.length)push('good','እያደጉ ያሉ ምርቶች',rising.map(p=>`${p.n} (${p.qp}→${p.q14})`).join('፣ ')+' — ፍላጎት እየጨመረ ነው።');
+    if(falling.length)push('mid','እየወረዱ ያሉ ምርቶች',falling.map(p=>`${p.n} (${p.qp}→${p.q14})`).join('፣ ')+' — ጥራት፣ ዋጋ ወይም ማስተዋወቅ ይከልሱ።');
+    const sold=new Set(P.filter(p=>p.q14>0).map(p=>p.n)),dead=(typeof MENU_ITEMS!=='undefined'?MENU_ITEMS:[]).filter(m=>!sold.has(m.am)).slice(0,6);
+    if(dead.length>=3)push('info','ለ14 ቀን ያልተሸጡ ምርቶች',dead.map(m=>m.am).join('፣ ')+' — ለማስተዋወቅ ወይም ከሜኑ ለማውጣት ያስቡ።');
+    const top=Object.entries(A.pairs).sort((a,b)=>b[1]-a[1])[0];
+    if(top&&top[1]>=3){const [a,b]=top[0].split('||');push('good','ተወዳጅ ጥምር',`"${a}" + "${b}" በአንድ ትዕዛዝ ${top[1]} ጊዜ አብረው ተሸጠዋል። የጥምር ቅናሽ ማቅረብ አማካይ ሂሳብን ይጨምራል።`,{label:'ጥምር ቅናሽ ዘመቻ',pre:{title:'ጥምር ጋባዥ',msg:`${a} እና ${b} አብረው ሲያዙ ልዩ ጋባዥ!`,anim:'beans',theme:'gold'}});}
+    if(A.uniq>=8){const rr=A.repeat/A.uniq*100;if(rr<25)push('mid','ተመላሽ ደንበኞች ጥቂት ናቸው',`ስልክ ካስገቡ ደንበኞች ውስጥ የተመለሱት ${Math.round(rr)}% ብቻ ናቸው። የታማኝነት ነጥብ ሽልማትን በዘመቻ ያስተዋውቁ።`,{label:'የታማኝነት ዘመቻ',pre:{title:'ለታማኝ ደንበኞች ሽልማት',msg:'ስልክዎን አስገብተው ነጥብ ይሰብስቡ እና ልዩ ሽልማት ያግኙ!',anim:'stars',theme:'gold'}});else push('good','ጠንካራ የደንበኛ መመለስ',`ከስልክ ደንበኞች ${Math.round(rr)}% ተመልሰዋል።`);}
+    if(A.sales>0&&A.expTotal/A.sales>0.65)push('high','ወጪ ከፍተኛ ነው',`ባለፉት 28 ቀን ወጪ ከሽያጭ ${Math.round(A.expTotal/A.sales*100)}% ነው (${fmt(A.expTotal)} / ${fmt(A.sales)} ETB)። የግዢ እና ብክነት ይከልሱ።`);
+  }
+  if(ctx&&ctx.risk&&ctx.risk.length)push('high','ዋና ምርቶች ሊያልቁ ነው',`በብዛት የሚሸጡ ምርቶች ክምችት ዝቅተኛ ነው፦ ${ctx.risk.join('፣')}። ቅድሚያ ይግዙ።`);
+  if(ctx&&ctx.noCost)push('info','የዕቃ ዋጋ አልገባም','በክምችት ክፍል የዕቃዎች ዋጋ (cost) ሲያስገቡ የትርፍ ህዳግ ምክሮች ይጨመራሉ።');
+  if(inLent(now))push('info','ዐቢይ ጾም ላይ ነን','የጾም (🌿) ምግቦችን ከሜኑ ፊት ያድርጉ፤ የጾም ጥምር ቅናሽ ተወዳጅ ይሆናል።');
+  return R;
+}
+async function refreshAdvisor(force){
+  const el=$('live-advisor');if(!el||advBusy)return;if(!force&&Date.now()-advAt<60000)return;advBusy=true;
+  try{
+    const now=new Date(),t0=new Date(now.getFullYear(),now.getMonth(),now.getDate()).getTime();
+    const [orders,fin]=await Promise.all([getOrdersSince(t0-27*864e5),(typeof loadFinanceRange==='function'?loadFinanceRange(28):Promise.resolve({}))]);
+    const paid=orders.filter(o=>o&&o.status==='paid'&&!o.mergedInto);
+    const A=advAnalyze(paid,fin,now);
+    let risk=[],noCost=false;
+    try{const av=computeAvail(),top=Object.values(A.prod).sort((a,b)=>b.q14-a.q14).slice(0,8);top.forEach(p=>{const v=av.left&&av.left[p.id];if(v&&v.n<=5)risk.push(p.n);});noCost=!Object.values(invItems||{}).some(v=>Number(v.cost)>0)&&Object.keys(invItems||{}).length>0;}catch(e){}
+    advLast={A,recs:advRecs(A,now,{risk,noCost}),hol:holidaysBetween(now,45),now};advAt=Date.now();renderAdvisor();
+  }catch(e){console.warn('advisor',e);}finally{advBusy=false;}
+}
+const LV={high:['አስቸኳይ','#dc2626'],mid:['ትኩረት','#d97706'],good:['መልካም','#059669'],info:['መረጃ','#6b7280']};
+function renderAdvisor(){
+  const el=$('live-advisor');if(!el||!advLast)return;const {A,recs,hol,now}=advLast;
+  const order={high:0,mid:1,good:2,info:3};recs.sort((a,b)=>order[a.lvl]-order[b.lvl]);
+  window.__advActs=recs.map(r=>r.act);window.__holActs=hol;
+  const ch=A.p7>0?Math.round((A.l7-A.p7)/A.p7*100):null,fc=A.plan.reduce((a,p)=>a+p.fc,0),mx=Math.max(1,...A.plan.map(p=>p.fc));
+  const kp=(l,v,s)=>`<div class="rounded-2xl bg-[#f7efe3] p-3"><p class="text-[11px] text-gray-600 font-bold">${l}</p><p class="text-base font-extrabold">${v}</p>${s?`<p class="text-[11px] ${s[1]}">${s[0]}</p>`:''}</div>`;
+  const hs=hol.filter(h=>h.key!=='newyear'||true).slice(0,6);
+  const html=`<div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm"><div class="flex items-center justify-between gap-2 mb-1"><h3 class="text-sm font-extrabold text-emerald-950">ስማርት አማካሪ — የሽያጭ ዕቅድ እና ምክሮች</h3><button onclick="refreshAdvisor(true)" class="bg-[#f5ede0] text-xs font-extrabold px-3 py-1.5 rounded-xl">አድስ</button></div>
+   <p class="text-[11px] text-gray-500 mb-3">በካፌዎ የራሱ የ28 ቀን መረጃ ላይ የተመሰረተ ነው። ትንበያዎች ግምት ናቸው፤ ውሳኔ ባለቤቱ ነው። ይህ ክፍል ነጻ ነው፣ ምንም የውጭ አገልግሎት አይጠቀምም።</p>
+   <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">${kp('ባለፉት 7 ቀን ሽያጭ',fmt(A.l7)+' ETB',ch==null?null:[(ch>=0?'+':'')+ch+'% ከቀደመው ሳምንት',ch>=0?'text-emerald-700':'text-red-600'])}${kp('አማካይ ሂሳብ',fmt(A.avgTicket)+' ETB',A.avgGuests?[A.avgGuests.toFixed(1)+' ሰው በአማካይ','text-gray-500']:null)}${kp('የሚቀጥለው 7 ቀን ግምት',A.active.length>=7?fmt(fc)+' ETB':'—',A.active.length>=7?['ግምት ብቻ','text-gray-500']:['ቢያንስ 7 ቀን መረጃ ያስፈልጋል','text-gray-500'])}${kp('ተመላሽ ደንበኞች',A.uniq?Math.round(A.repeat/A.uniq*100)+'%':'—',A.uniq?[A.uniq+' ስልክ ተመዝግቧል','text-gray-500']:null)}</div>
+   ${A.active.length>=7?`<p class="text-xs font-extrabold mb-1.5">የሚቀጥለው 7 ቀን ዕቅድ</p><div class="grid grid-cols-7 gap-1.5 mb-3">${A.plan.map(p=>{const h=Math.max(6,Math.round(p.fc/mx*56)),hl=hol.find(x=>ymd(x.date)===ymd(p.date));return `<div class="text-center"><div class="h-16 flex items-end justify-center"><div style="height:${h}px;width:70%;background:${p.fc>=mx*0.85?'#047857':p.fc<mx*0.55?'#d97706':'#6b9a86'};border-radius:6px"></div></div><p class="text-[10px] font-bold mt-1">${WD[p.date.getDay()].slice(0,3)}</p><p class="text-[10px] text-gray-600">${(p.fc/1000).toFixed(1)}k</p>${hl?'<p class="text-[9px] text-emerald-800 font-extrabold truncate">'+E(hl.am)+'</p>':''}</div>`;}).join('')}</div>`:''}
+   <p class="text-xs font-extrabold mb-1.5">ምክሮች</p><div class="space-y-2">${recs.map((r,i)=>`<div class="rounded-2xl ring-1 ring-black/5 bg-white p-3 text-xs"><div class="flex items-start gap-2"><span class="shrink-0 rounded-lg px-2 py-0.5 font-extrabold text-white" style="background:${LV[r.lvl][1]}">${LV[r.lvl][0]}</span><div class="min-w-0"><b class="text-sm">${E(r.title)}</b><p class="text-gray-700 mt-0.5 leading-relaxed">${E(r.why)}</p>${r.act?`<button onclick="advCreate(${i})" class="mt-2 bg-[#211510] text-white font-extrabold px-3 py-1.5 rounded-lg">${E(r.act.label)}</button>`:''}</div></div></div>`).join('')}</div>
+   <p class="text-xs font-extrabold mt-4 mb-1.5">የሚመጡ በዓላት (45 ቀን)</p><div class="space-y-1.5">${hs.length?hs.map((h,i)=>{const dd=Math.round((h.date-new Date(now.getFullYear(),now.getMonth(),now.getDate()))/864e5);return `<div class="flex items-center justify-between gap-2 rounded-xl bg-[#f7efe3] px-3 py-2 text-xs"><span class="min-w-0"><b>${E(h.am)}</b> <span class="text-gray-600">— ${E(h.date.toLocaleDateString())} (${dd===0?'ዛሬ':dd+' ቀን ቀርቷል'})${h.approx?' · ግምታዊ ±1 ቀን':''}</span></span><button onclick="advHoliday(${i})" class="shrink-0 bg-[#211510] text-white font-extrabold px-3 py-1.5 rounded-lg">ዘመቻ ፍጠር</button></div>`;}).join(''):'<p class="text-xs text-gray-500">በ45 ቀን ውስጥ በዓል የለም።</p>'}</div></div>`;
+  if(el._h!==html){el._h=html;el.innerHTML=html;}
+}
+function advCreate(i){const a=(window.__advActs||[])[i];if(a&&a.pre){const n=Date.now();cpNew(Object.assign({startTs:n,endTs:n+7*864e5},a.pre));}}
+function advHoliday(i){const h=(window.__holActs||[])[i];if(!h)return;const d0=new Date(h.date.getFullYear(),h.date.getMonth(),h.date.getDate());cpNew({title:h.title,msg:h.msg,anim:h.anim,theme:h.theme,startTs:Math.max(Date.now(),d0.getTime()-3*864e5),endTs:d0.getTime()+36*36e5});}
+Object.assign(window,{cpNew,cpEditId,cpCancel,cpSave,cpDel,cpToggle,cpPreview,renderCampaignsAdmin,refreshAdvisor,advCreate,advHoliday,cpCustomerTick,__smart:{holidaysBetween,advAnalyze,advRecs,campState,inLent,gToEC,ecToG,easterOrthodox}});
+setInterval(cpCustomerTick,20000);setTimeout(cpCustomerTick,2500);
+
+})();
+</script>
+<style id="pro-icons-css">
+/* ===== Professional icon set (replaces emoji everywhere) ===== */
+.ic{display:inline-block;width:1.15em;height:1.15em;vertical-align:-.2em;flex:none;line-height:1}
+.ic svg{width:100%;height:100%;display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ic.ic-fill svg{fill:currentColor}
+.ic-dot{display:inline-block;width:.62em;height:.62em;border-radius:50%;vertical-align:.02em;flex:none}
+</style>
+<script id="pro-icons-js">
+(function(){
+'use strict';
+const MAP={"⚠":"triangle-alert","✅":"circle-check","✓":"check","✔":"check","❌":"circle-x","✕":"x","✖":"x","🍳":"egg-fried","🛵":"bike","🛍":"shopping-bag","⭐":"star!","★":"star!","☆":"star","📱":"smartphone","📲":"smartphone","🪑":"armchair","🍹":"cup-soda","🧑":"user","👤":"user","👨":"user","🧍":"user","🚶":"footprints","👥":"users","⏳":"hourglass","⏱":"timer","⏰":"alarm-clock","🕘":"clock","🎡":"ferris-wheel","🎰":"dices","🎮":"gamepad-2","🎯":"target","🎟":"ticket","🎫":"ticket","🎁":"gift","🏆":"trophy","🎉":"party-popper","➕":"plus","🚫":"ban","⛔":"ban","🧾":"receipt","📝":"notebook-pen","☕":"coffee","🍵":"coffee","🔔":"bell","🖨":"printer","💾":"save","→":"arrow-right","➡":"arrow-right","←":"arrow-left","⬆":"arrow-up","⬇":"download","📥":"download","💵":"banknote","💰":"wallet","💸":"hand-coins","📊":"chart-column","📈":"trending-up","📉":"trending-down","📞":"phone","🔒":"lock","🔐":"lock","🔓":"lock-open","🔑":"key-round","🍛":"soup","🍲":"soup","🥣":"soup","🥞":"cooking-pot","🍚":"cooking-pot","🍝":"utensils","🍽":"utensils-crossed","🛒":"shopping-cart","💳":"credit-card","📋":"clipboard-list","📦":"package","🚀":"send","🔁":"refresh-cw","🔄":"refresh-cw","↩":"arrow-left","💧":"droplet","🥤":"cup-soda","🧋":"cup-soda","💬":"message-square","🗨":"message-square","🔥":"flame","♨":"flame","🌶":"flame","🏦":"landmark","🌿":"leaf","🥬":"leaf","🥗":"salad","🍔":"sandwich","🥪":"sandwich","🧪":"flask-conical","☐":"square","■":"square","🔇":"volume-x","🔊":"volume-2","📡":"radio","🙋":"hand","✋":"hand","👋":"hand","📍":"map-pin","📌":"pin","😊":"smile","😋":"smile","🗑":"trash-2","🔗":"link","🍓":"cherry","🥭":"apple","🍌":"apple","🍋":"citrus","🍅":"apple","🥛":"cup-soda","🧀":"utensils","🍟":"utensils","🧊":"snowflake","🍞":"croissant","🫓":"wheat","🥩":"beef","🍗":"drumstick","🍫":"candy","🍪":"cookie","🥚":"egg","🥄":"utensils","🧂":"utensils","📷":"camera","🆕":"sparkles","🏬":"store","✏":"pencil","✍":"pen-line","🧹":"brush-cleaning","🔎":"search","🔍":"search","👁":"eye","👀":"eye","💌":"mail","📅":"calendar","🗓":"calendar","📆":"calendar","💡":"lightbulb","▶":"play","⏸":"pause","📄":"file-text","🛠":"wrench","🤝":"handshake","🔻":"chevron-down","▾":"chevron-down","●":"circle","🔴":"dot:#dc2626","🟢":"dot:#059669","🟡":"dot:#d97706","🧑‍🍳":"chef-hat","👨‍🍳":"chef-hat","🏪":"store","👁‍🗨":"eye","🧑‍🤝‍🧑":"users","🔙":"arrow-left","📤":"upload","⚙":"settings","🚚":"truck","🧁":"cake","🍰":"cake","🍦":"ice-cream-cone","🍩":"donut","🍕":"pizza","🌮":"sandwich","🥐":"croissant","🧇":"cooking-pot","🥙":"sandwich","🍖":"drumstick","🍤":"utensils","🥘":"soup","🍜":"soup","🍙":"cooking-pot","🥟":"utensils","🫖":"coffee","🍺":"cup-soda","🍷":"cup-soda","🥂":"cup-soda","🧃":"cup-soda","🥥":"apple","🍉":"apple","🍇":"cherry","🍊":"citrus","🍎":"apple","🥑":"leaf","🥕":"carrot","🌽":"wheat","🥔":"utensils","🍠":"utensils","🧅":"utensils","🧄":"utensils","🫑":"leaf","🍄":"utensils","🌰":"utensils","🥜":"utensils","🍯":"utensils","🧈":"utensils"};
+const ICONS={"alarm-clock":"<circle cx=\"12\" cy=\"13\" r=\"8\" /> <path d=\"M12 9v4l2 2\" /> <path d=\"M5 3 2 6\" /> <path d=\"m22 6-3-3\" /> <path d=\"M6.38 18.7 4 21\" /> <path d=\"M17.64 18.67 20 21\" />","apple":"<path d=\"M12 6.528V3a1 1 0 0 1 1-1\" /> <path d=\"M18.237 21A15 15 0 0 0 22 11a6 6 0 0 0-10-4.472A6 6 0 0 0 2 11a15.1 15.1 0 0 0 3.763 10 3 3 0 0 0 3.648.648 5.5 5.5 0 0 1 5.178 0A3 3 0 0 0 18.237 21\" />","armchair":"<path d=\"M19 9V6a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v3\" /> <path d=\"M3 16a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5a2 2 0 0 0-4 0v1.5a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5V11a2 2 0 0 0-4 0z\" /> <path d=\"M5 18v2\" /> <path d=\"M19 18v2\" />","arrow-left":"<path d=\"m12 19-7-7 7-7\" /> <path d=\"M19 12H5\" />","arrow-right":"<path d=\"M5 12h14\" /> <path d=\"m12 5 7 7-7 7\" />","arrow-up":"<path d=\"m5 12 7-7 7 7\" /> <path d=\"M12 19V5\" />","ban":"<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"M4.929 4.929 19.07 19.071\" />","banknote":"<rect width=\"20\" height=\"12\" x=\"2\" y=\"6\" rx=\"2\" /> <circle cx=\"12\" cy=\"12\" r=\"2\" /> <path d=\"M6 12h.01M18 12h.01\" />","beef":"<path d=\"M16.4 13.7A6.5 6.5 0 1 0 6.28 6.6c-1.1 3.13-.78 3.9-3.18 6.08A3 3 0 0 0 5 18c4 0 8.4-1.8 11.4-4.3\" /> <path d=\"m18.5 6 1.754 3.5a6.48 6.48 0 0 1-1.854 8.2C15.4 20.2 11 22 7 22a3 3 0 0 1-2.68-1.66L2.4 16.5\" /> <circle cx=\"12.5\" cy=\"8.5\" r=\"2.5\" />","bell":"<path d=\"M10.268 21a2 2 0 0 0 3.464 0\" /> <path d=\"M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326\" />","bike":"<path d=\"M12 17.5v-2.672a2 2 0 0 0-.586-1.414l-2.006-2.006a.5.5 0 0 1 .053-.754l3.116-2.337a.5.5 0 0 1 .716.123l1.113 1.67a2 2 0 0 0 1.664.89H17\" /> <circle cx=\"16\" cy=\"5\" r=\"1\" fill=\"currentColor\" /> <circle cx=\"18.5\" cy=\"17.5\" r=\"3.5\" /> <circle cx=\"5.5\" cy=\"17.5\" r=\"3.5\" />","brush-cleaning":"<path d=\"m16 22-1-4\" /> <path d=\"M19 14a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2h-3a1 1 0 0 1-1-1V4a2 2 0 0 0-4 0v5a1 1 0 0 1-1 1H6a2 2 0 0 0-2 2v1a1 1 0 0 0 1 1\" /> <path d=\"M19 14H5l-1.973 6.767A1 1 0 0 0 4 22h16a1 1 0 0 0 .973-1.233z\" /> <path d=\"m8 22 1-4\" />","cake":"<path d=\"M20 21v-8a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8\" /> <path d=\"M4 16s.5-1 2-1 2.5 2 4 2 2.5-2 4-2 2.5 2 4 2 2-1 2-1\" /> <path d=\"M2 21h20\" /> <path d=\"M7 8v3\" /> <path d=\"M12 8v3\" /> <path d=\"M17 8v3\" /> <path d=\"M7 4h.01\" /> <path d=\"M12 4h.01\" /> <path d=\"M17 4h.01\" />","calendar":"<path d=\"M8 2v3\" /> <path d=\"M16 2v3\" /> <rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\" /> <path d=\"M3 9h18\" />","camera":"<path d=\"M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z\" /> <circle cx=\"12\" cy=\"13\" r=\"3\" />","candy":"<path d=\"M10 7v10.9\" /> <path d=\"M14 6.1V17\" /> <path d=\"M16 7V3a1 1 0 0 1 1.707-.707 2.5 2.5 0 0 0 2.152.717 1 1 0 0 1 1.131 1.131 2.5 2.5 0 0 0 .717 2.152A1 1 0 0 1 21 8h-4\" /> <path d=\"M16.536 7.465a5 5 0 0 0-7.072 0l-2 2a5 5 0 0 0 0 7.07 5 5 0 0 0 7.072 0l2-2a5 5 0 0 0 0-7.07\" /> <path d=\"M8 17v4a1 1 0 0 1-1.707.707 2.5 2.5 0 0 0-2.152-.717 1 1 0 0 1-1.131-1.131 2.5 2.5 0 0 0-.717-2.152A1 1 0 0 1 3 16h4\" />","carrot":"<path d=\"M15 16a1 1 0 0 0-7-7q-4 4-5.987 12.385a.5.5 0 0 0 .602.602Q11 20 15 16l-3-3\" /> <path d=\"M15 9q4 4 7 0-3-4-7 0 4-4 0-7-4 3 0 7\" /> <path d=\"m8 15-2.58-2.58\" />","chart-column":"<path d=\"M3 3v16a2 2 0 0 0 2 2h16\" /> <path d=\"M18 17V9\" /> <path d=\"M13 17V5\" /> <path d=\"M8 17v-3\" />","check":"<path d=\"M20 6 9 17l-5-5\" />","chef-hat":"<path d=\"M10 11v5\" /> <path d=\"M14 11v5\" /> <path d=\"M6 12.65c0-.457-.316-.844-.727-1.041A4 4 0 0 1 7.52 4.034a1.53 1.53 0 0 0 1.367-.547 4 4 0 0 1 6.225 0 1.53 1.53 0 0 0 1.367.547 4 4 0 0 1 2.248 7.575c-.411.197-.727.584-.727 1.04V19a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z\" /> <path d=\"M6 16h12\" />","cherry":"<path d=\"M2 17a5 5 0 0 0 10 0c0-2.76-2.5-5-5-3-2.5-2-5 .24-5 3\" /> <path d=\"M12 17a5 5 0 0 0 10 0c0-2.76-2.5-5-5-3-2.5-2-5 .24-5 3\" /> <path d=\"M7 14c3.22-2.91 4.29-8.75 5-12 1.66 2.38 4.94 9 5 12\" /> <path d=\"M22 9c-4.29 0-7.14-2.33-10-7 5.71 0 10 4.67 10 7\" />","chevron-down":"<path d=\"m6 9 6 6 6-6\" />","circle":"<circle cx=\"12\" cy=\"12\" r=\"10\" />","circle-check":"<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"m16 9-5.5 5.5L8 12\" />","circle-x":"<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"m15 9-6 6\" /> <path d=\"m9 9 6 6\" />","citrus":"<path d=\"M21.66 17.67a1.08 1.08 0 0 1-.04 1.6A12 12 0 0 1 4.73 2.38a1.1 1.1 0 0 1 1.61-.04z\" /> <path d=\"M19.65 15.66A8 8 0 0 1 8.35 4.34\" /> <path d=\"m14 10-5.5 5.5\" /> <path d=\"M14 17.85V10H6.15\" />","clipboard-list":"<rect width=\"8\" height=\"4\" x=\"8\" y=\"2\" rx=\"1\" ry=\"1\" /> <path d=\"M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2\" /> <path d=\"M12 11h4\" /> <path d=\"M12 16h4\" /> <path d=\"M8 11h.01\" /> <path d=\"M8 16h.01\" />","clock":"<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"M12 6v6l4 2\" />","coffee":"<path d=\"M10 2v2\" /> <path d=\"M14 2v2\" /> <path d=\"M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1\" /> <path d=\"M6 2v2\" />","cookie":"<path d=\"M11 17h.01\" /> <path d=\"M11.496 2c.324-.016.558.292.529.615a4 4 0 0 0 4.235 4.368.713.713 0 0 1 .758.757 4 4 0 0 0 4.366 4.237c.323-.03.63.204.614.527a10 10 0 0 1-2.915 6.566A1 1 0 1 1 4.93 4.918 10 10 0 0 1 11.496 2\" /> <path d=\"M12 12h.01\" /> <path d=\"M16 16h.01\" /> <path d=\"M16 3h.01\" /> <path d=\"M21 4h.01\" /> <path d=\"M21 8h.01\" /> <path d=\"M7 14h.01\" /> <path d=\"M9 8h.01\" />","cooking-pot":"<path d=\"M2 12h20\" /> <path d=\"M20 12v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8\" /> <path d=\"m4 8 16-4\" /> <path d=\"m8.86 6.78-.45-1.81a2 2 0 0 1 1.45-2.43l1.94-.48a2 2 0 0 1 2.43 1.46l.45 1.8\" />","credit-card":"<rect width=\"20\" height=\"14\" x=\"2\" y=\"5\" rx=\"2\" /> <line x1=\"2\" x2=\"22\" y1=\"10\" y2=\"10\" /> <path d=\"M6 14h2\" />","croissant":"<path d=\"M10.2 18H4.774a1.5 1.5 0 0 1-1.352-.97 11 11 0 0 1 .132-6.487\" /> <path d=\"M18 10.2V4.774a1.5 1.5 0 0 0-.97-1.352 11 11 0 0 0-6.486.132\" /> <path d=\"M18 5a4 3 0 0 1 4 3 2 2 0 0 1-2 2 10 10 0 0 0-5.139 1.42\" /> <path d=\"M5 18a3 4 0 0 0 3 4 2 2 0 0 0 2-2 10 10 0 0 1 1.42-5.14\" /> <path d=\"M8.709 2.554a10 10 0 0 0-6.155 6.155 1.5 1.5 0 0 0 .676 1.626l9.807 5.42a2 2 0 0 0 2.718-2.718l-5.42-9.807a1.5 1.5 0 0 0-1.626-.676\" />","cup-soda":"<path d=\"m6 8 1.75 12.28a2 2 0 0 0 2 1.72h4.54a2 2 0 0 0 2-1.72L18 8\" /> <path d=\"M5 8h14\" /> <path d=\"M7 15a6.47 6.47 0 0 1 5 0 6.47 6.47 0 0 0 5 0\" /> <path d=\"m12 8 1-6h2\" />","dices":"<rect width=\"12\" height=\"12\" x=\"2\" y=\"10\" rx=\"2\" ry=\"2\" /> <path d=\"m17.92 14 3.5-3.5a2.24 2.24 0 0 0 0-3l-5-4.92a2.24 2.24 0 0 0-3 0L10 6\" /> <path d=\"M6 18h.01\" /> <path d=\"M10 14h.01\" /> <path d=\"M15 6h.01\" /> <path d=\"M18 9h.01\" />","donut":"<path d=\"M20.5 10a2.5 2.5 0 0 1-2.4-3H18a2.95 2.95 0 0 1-2.6-4.4 10 10 0 1 0 6.3 7.1c-.3.2-.8.3-1.2.3\" /> <circle cx=\"12\" cy=\"12\" r=\"3\" />","download":"<path d=\"M12 15V3\" /> <path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\" /> <path d=\"m7 10 5 5 5-5\" />","droplet":"<path d=\"M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5S5 13 5 15a7 7 0 0 0 7 7\" />","drumstick":"<path d=\"M15.4 15.63a7.875 6 135 1 1 6.23-6.23 4.5 3.43 135 0 0-6.23 6.23\" /> <path d=\"m8.29 12.71-2.6 2.6a2.5 2.5 0 1 0-1.65 4.65A2.5 2.5 0 1 0 8.7 18.3l2.59-2.59\" />","egg":"<path d=\"M12 2C8 2 4 8 4 14a8 8 0 0 0 16 0c0-6-4-12-8-12\" />","egg-fried":"<circle cx=\"11.5\" cy=\"12.5\" r=\"3.5\" /> <path d=\"M3 8c0-3.5 2.5-6 6.5-6 5 0 4.83 3 7.5 5s5 2 5 6c0 4.5-2.5 6.5-7 6.5-2.5 0-2.5 2.5-6 2.5s-7-2-7-5.5c0-3 1.5-3 1.5-5C3.5 10 3 9 3 8\" />","eye":"<path d=\"M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0\" /> <circle cx=\"12\" cy=\"12\" r=\"3\" />","ferris-wheel":"<circle cx=\"12\" cy=\"12\" r=\"2\" /> <path d=\"M12 2v4\" /> <path d=\"m6.8 15-3.5 2\" /> <path d=\"m20.7 7-3.5 2\" /> <path d=\"M6.8 9 3.3 7\" /> <path d=\"m20.7 17-3.5-2\" /> <path d=\"m9 22 3-8 3 8\" /> <path d=\"M8 22h8\" /> <path d=\"M18 18.7a9 9 0 1 0-12 0\" />","file-text":"<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\" /> <path d=\"M14 2v5a1 1 0 0 0 1 1h5\" /> <path d=\"M10 9H8\" /> <path d=\"M16 13H8\" /> <path d=\"M16 17H8\" />","flame":"<path d=\"M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4\" />","flask-conical":"<path d=\"M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2\" /> <path d=\"M6.453 15h11.094\" /> <path d=\"M8.5 2h7\" />","footprints":"<path d=\"M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0\" /> <path d=\"M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0\" /> <path d=\"M16 17h4\" /> <path d=\"M4 13h4\" />","gamepad-2":"<line x1=\"6\" x2=\"10\" y1=\"11\" y2=\"11\" /> <line x1=\"8\" x2=\"8\" y1=\"9\" y2=\"13\" /> <line x1=\"15\" x2=\"15.01\" y1=\"12\" y2=\"12\" /> <line x1=\"18\" x2=\"18.01\" y1=\"10\" y2=\"10\" /> <path d=\"M17.32 5H6.68a4 4 0 0 0-3.978 3.59l-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258q-.01-.075-.017-.151A4 4 0 0 0 17.32 5\" />","gift":"<path d=\"M12 7v14\" /> <path d=\"M20 11v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8\" /> <path d=\"M7.5 7a1 1 0 0 1 0-5A4.8 8 0 0 1 12 7a4.8 8 0 0 1 4.5-5 1 1 0 0 1 0 5\" /> <rect x=\"3\" y=\"7\" width=\"18\" height=\"4\" rx=\"1\" />","hand":"<path d=\"M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2\" /> <path d=\"M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2\" /> <path d=\"M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8\" /> <path d=\"M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15\" />","hand-coins":"<path d=\"M11 15h2a2 2 0 1 0 0-4h-3c-.6 0-1.1.2-1.4.6L3 17\" /> <path d=\"m7 21 1.6-1.4c.3-.4.8-.6 1.4-.6h4c1.1 0 2.1-.4 2.8-1.2l4.6-4.4a2 2 0 0 0-2.75-2.91l-4.2 3.9\" /> <path d=\"m2 16 6 6\" /> <circle cx=\"16\" cy=\"9\" r=\"2.9\" /> <circle cx=\"6\" cy=\"5\" r=\"3\" />","handshake":"<path d=\"m11 17 2 2a1 1 0 1 0 3-3\" /> <path d=\"m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4\" /> <path d=\"m21 3 1 11h-2\" /> <path d=\"M3 3 2 14l6.5 6.5a1 1 0 1 0 3-3\" /> <path d=\"M3 4h8\" />","hourglass":"<path d=\"M5 22h14\" /> <path d=\"M5 2h14\" /> <path d=\"M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22\" /> <path d=\"M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2\" />","ice-cream-cone":"<path d=\"m7 11 4.08 10.35a1 1 0 0 0 1.84 0L17 11\" /> <path d=\"M17 7A5 5 0 0 0 7 7\" /> <path d=\"M17 7a2 2 0 0 1 0 4H7a2 2 0 0 1 0-4\" />","key-round":"<path d=\"M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z\" /> <circle cx=\"16.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\" />","landmark":"<path d=\"M10 18v-7\" /> <path d=\"M11.119 2.205a2 2 0 0 1 1.762 0l7.84 3.846A.5.5 0 0 1 20.5 7h-17a.5.5 0 0 1-.22-.949z\" /> <path d=\"M14 18v-7\" /> <path d=\"M18 18v-7\" /> <path d=\"M3 22h18\" /> <path d=\"M6 18v-7\" />","leaf":"<path d=\"M11 20a10 10 0 0 0 10-10 25.9 25.9 0 0 0-1.04-7.281 1 1 0 0 0-1.755-.325C15.833 5.5 13 5.5 9.8 6.1A7 7 0 0 0 11 20\" /> <path d=\"M2 21a5 5 0 0 1 2.911-4.544C7.613 15.212 8.351 15.24 11 13\" />","lightbulb":"<path d=\"M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5\" /> <path d=\"M9 18h6\" /> <path d=\"M10 22h4\" />","link":"<path d=\"m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13\" /> <path d=\"m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11\" /> <path d=\"m9 15 6-6\" />","lock":"<rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\" /> <path d=\"M7 11V7a5 5 0 0 1 10 0v4\" />","lock-open":"<rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\" /> <path d=\"M7 11V7a5 5 0 0 1 9.9-1\" />","mail":"<path d=\"m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7\" /> <rect x=\"2\" y=\"4\" width=\"20\" height=\"16\" rx=\"2\" />","map-pin":"<path d=\"M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0\" /> <circle cx=\"12\" cy=\"10\" r=\"3\" />","message-square":"<path d=\"M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z\" />","notebook-pen":"<path d=\"M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4\" /> <path d=\"M2 6h4\" /> <path d=\"M2 10h4\" /> <path d=\"M2 14h4\" /> <path d=\"M2 18h4\" /> <path d=\"M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z\" />","package":"<path d=\"M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z\" /> <path d=\"M12 22V12\" /> <polyline points=\"3.29 7 12 12 20.71 7\" /> <path d=\"m7.5 4.27 9 5.15\" />","party-popper":"<path d=\"M10 2.015a3 3 0 0 1 .836 3.216\" /> <path d=\"M14.53 8.849c0-.798.37-1.596 1.755-1.596 1.126 0 1.855-.515 1.855-1.684C18.153 2.948 20.6 2 22 2\" /> <path d=\"M15 2h.01\" /> <path d=\"M21 16h.01\" /> <path d=\"M22 11.764a3 3 0 0 0-4.246.247\" /> <path d=\"M22 7h.01\" /> <path d=\"M3.828 15.828 8.13 20.13\" /> <path d=\"m5.46 11.462 7.001 7\" /> <path d=\"M6 3h.01\" /> <path d=\"M6.591 8.465a1 1 0 0 1 1.585-.249l7.595 7.454a1 1 0 0 1-.341 1.646l-12.134 4.68A1 1 0 0 1 2 20.713L6.54 8.579z\" />","pause":"<rect x=\"14\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\" /> <rect x=\"5\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\" />","pen-line":"<path d=\"M13 21h8\" /> <path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\" />","pencil":"<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\" /> <path d=\"m15 5 4 4\" />","phone":"<path d=\"M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384\" />","pin":"<path d=\"M12 17v5\" /> <path d=\"M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z\" />","pizza":"<path d=\"m12 14-1 1\" /> <path d=\"m13.75 18.25-1.25 1.42\" /> <path d=\"M17.775 5.654a15.68 15.68 0 0 0-12.121 12.12\" /> <path d=\"M18.8 9.3a1 1 0 0 0 2.1 7.7\" /> <path d=\"M21.964 20.732a1 1 0 0 1-1.232 1.232l-18-5a1 1 0 0 1-.695-1.232A19.68 19.68 0 0 1 15.732 2.037a1 1 0 0 1 1.232.695z\" />","play":"<path d=\"M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z\" />","plus":"<path d=\"M5 12h14\" /> <path d=\"M12 5v14\" />","printer":"<path d=\"M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2\" /> <path d=\"M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6\" /> <rect x=\"6\" y=\"14\" width=\"12\" height=\"8\" rx=\"1\" />","radio":"<path d=\"M16.247 7.761a6 6 0 0 1 0 8.478\" /> <path d=\"M19.075 4.933a10 10 0 0 1 0 14.134\" /> <path d=\"M4.925 19.067a10 10 0 0 1 0-14.134\" /> <path d=\"M7.753 16.239a6 6 0 0 1 0-8.478\" /> <circle cx=\"12\" cy=\"12\" r=\"2\" />","receipt":"<path d=\"M12 17V7\" /> <path d=\"M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8\" /> <path d=\"M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z\" />","refresh-cw":"<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\" /> <path d=\"M21 3v5h-5\" /> <path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\" /> <path d=\"M8 16H3v5\" />","salad":"<path d=\"M19.496 12a2.5 2.5 0 0 0 .399-2.214A2 2 0 0 0 20.32 6.5 2 2 0 0 0 19 3a2 2 0 0 0-1.5.68 2 2 0 0 0-3.287.424 2.5 2.5 0 0 0-3.189 2.06A3 3 0 0 0 12 12l4-4\" /> <path d=\"M4 12a1 1 0 0 0-.99 1.133A9 9 0 0 0 12 21a9 9 0 0 0 8.99-7.867A1 1 0 0 0 20 12z\" /> <path d=\"M7 21h10\" /> <path d=\"M9.85 6.907A3.5 3.5 0 0 0 5.05 12\" />","sandwich":"<path d=\"m2.37 11.223 8.372-6.777a2 2 0 0 1 2.516 0l8.371 6.777\" /> <path d=\"M21 15a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1h-5.25\" /> <path d=\"M3 15a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1h9\" /> <path d=\"m6.67 15 6.13 4.6a2 2 0 0 0 2.8-.4l3.15-4.2\" /> <rect width=\"20\" height=\"4\" x=\"2\" y=\"11\" rx=\"1\" />","save":"<path d=\"M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z\" /> <path d=\"M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7\" /> <path d=\"M7 3v4a1 1 0 0 0 1 1h7\" />","search":"<path d=\"m21 21-4.34-4.34\" /> <circle cx=\"11\" cy=\"11\" r=\"8\" />","send":"<path d=\"M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z\" /> <path d=\"M20.7 3.3 9.34 14.66\" />","settings":"<path d=\"M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915\" /> <circle cx=\"12\" cy=\"12\" r=\"3\" />","shopping-bag":"<path d=\"M16 10a4 4 0 0 1-8 0\" /> <path d=\"M3.103 6.034h17.794\" /> <path d=\"M3.4 5.467a2 2 0 0 0-.4 1.2V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.667a2 2 0 0 0-.4-1.2l-2-2.667A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z\" />","shopping-cart":"<path d=\"m2.05 2.05 1.099-.028a1 1 0 0 1 1.008.815l2.69 14.347A1 1 0 0 0 7.83 18H18\" /> <path d=\"M4.563 5h16.435a1 1 0 0 1 .981 1.204l-1.026 6.226A2 2 0 0 1 18.962 14H6.25\" /> <circle cx=\"18\" cy=\"20\" r=\"2\" /> <circle cx=\"8\" cy=\"20\" r=\"2\" />","smartphone":"<rect x=\"6\" y=\"2\" width=\"12\" height=\"20\" rx=\"2\" ry=\"2\" /> <path d=\"M12 18h.01\" />","smile":"<path d=\"M15 10V9\" /> <path d=\"M16.472 15a6 6 0 0 1-8.943 0\" /> <path d=\"M9 10V9\" /> <circle cx=\"12\" cy=\"12\" r=\"10\" />","snowflake":"<path d=\"m10 20-1.25-2.5L6 18\" /> <path d=\"M10 4 8.75 6.5 6 6\" /> <path d=\"m14 20 1.25-2.5L18 18\" /> <path d=\"m14 4 1.25 2.5L18 6\" /> <path d=\"m17 21-3-6h-4\" /> <path d=\"m17 3-3 6 1.5 3\" /> <path d=\"M2 12h6.5L10 9\" /> <path d=\"m20 10-1.5 2 1.5 2\" /> <path d=\"M22 12h-6.5L14 15\" /> <path d=\"m4 10 1.5 2L4 14\" /> <path d=\"m7 21 3-6-1.5-3\" /> <path d=\"m7 3 3 6h4\" />","soup":"<path d=\"M11.248 3c.273.1.808.53.747 1.36-.05.83-.938 1.2-.989 2.02-.06.78.333 1.24.727 1.62\" /> <path d=\"M16.252 3c.268.1.794.53.745 1.36-.06.83-.923 1.2-.993 2.02-.05.78.338 1.24.725 1.62\" /> <path d=\"M19.5 12 22 6\" /> <path d=\"M4 12a1 1 0 0 0-.99 1.133A9 9 0 0 0 12 21a9 9 0 0 0 8.99-7.867A1 1 0 0 0 20 12z\" /> <path d=\"M6.252 3c.268.1.794.53.745 1.36-.06.83-.923 1.2-.993 2.02-.05.78.338 1.24.735 1.62\" /> <path d=\"M7 21h10\" />","sparkles":"<path d=\"M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z\" /> <path d=\"M20 2v4\" /> <path d=\"M22 4h-4\" /> <circle cx=\"4\" cy=\"20\" r=\"2\" />","square":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" />","star":"<path d=\"M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z\" />","store":"<path d=\"M15 21v-5a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v5\" /> <path d=\"M17.774 10.31a1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.451 0 1.12 1.12 0 0 0-1.548 0 2.5 2.5 0 0 1-3.452 0 1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.77-3.248l2.889-4.184A2 2 0 0 1 7 2h10a2 2 0 0 1 1.653.873l2.895 4.192a2.5 2.5 0 0 1-3.774 3.244\" /> <path d=\"M4 10.95V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.05\" />","target":"<circle cx=\"12\" cy=\"12\" r=\"10\" /> <circle cx=\"12\" cy=\"12\" r=\"6\" /> <circle cx=\"12\" cy=\"12\" r=\"2\" />","ticket":"<path d=\"M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z\" /> <path d=\"M13 5v2\" /> <path d=\"M13 17v2\" /> <path d=\"M13 11v2\" />","timer":"<line x1=\"10\" x2=\"14\" y1=\"2\" y2=\"2\" /> <line x1=\"12\" x2=\"15\" y1=\"14\" y2=\"11\" /> <circle cx=\"12\" cy=\"14\" r=\"8\" />","trash-2":"<path d=\"M10 11v6\" /> <path d=\"M14 11v6\" /> <path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\" /> <path d=\"M3 6h18\" /> <path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\" />","trending-down":"<path d=\"M16 17h6v-6\" /> <path d=\"m22 17-8.5-8.5-5 5L2 7\" />","trending-up":"<path d=\"M16 7h6v6\" /> <path d=\"m22 7-8.5 8.5-5-5L2 17\" />","triangle-alert":"<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\" /> <path d=\"M12 9v4\" /> <path d=\"M12 17h.01\" />","trophy":"<path d=\"M10 14.66V17a1 1 0 0 1-1 1 2 2 0 0 0-2 2v2\" /> <path d=\"M14 14.66V17a1 1 0 0 0 1 1 2 2 0 0 1 2 2v2\" /> <path d=\"M17.916 10H19.5A2.5 2.5 0 0 0 22 7.5V5a1 1 0 0 0-1-1h-3\" /> <path d=\"M4 22h16\" /> <path d=\"M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z\" /> <path d=\"M6.084 10H4.5A2.5 2.5 0 0 1 2 7.5V5a1 1 0 0 1 1-1h3\" />","truck":"<path d=\"M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2\" /> <path d=\"M15 18H9\" /> <path d=\"M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14\" /> <circle cx=\"17\" cy=\"18\" r=\"2\" /> <circle cx=\"7\" cy=\"18\" r=\"2\" />","upload":"<path d=\"M12 3v12\" /> <path d=\"m17 8-5-5-5 5\" /> <path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\" />","user":"<path d=\"M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2\" /> <circle cx=\"12\" cy=\"7\" r=\"4\" />","users":"<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\" /> <path d=\"M16 3.128a4 4 0 0 1 0 7.744\" /> <path d=\"M22 21v-2a4 4 0 0 0-3-3.87\" /> <circle cx=\"9\" cy=\"7\" r=\"4\" />","utensils":"<path d=\"M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2\" /> <path d=\"M7 2v20\" /> <path d=\"M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2zm0 0v7\" />","utensils-crossed":"<path d=\"m16 2-2.3 2.3a3 3 0 0 0 0 4.2l1.8 1.8a3 3 0 0 0 4.2 0L22 8\" /> <path d=\"M15 15 3.3 3.3a4.2 4.2 0 0 0 0 6l7.3 7.3c.7.7 2 .7 2.8 0zm0 0 7 7\" /> <path d=\"m2.1 21.8 6.4-6.3\" /> <path d=\"m19 5-7 7\" />","volume-2":"<path d=\"M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z\" /> <path d=\"M16 9a5 5 0 0 1 0 6\" /> <path d=\"M19.364 18.364a9 9 0 0 0 0-12.728\" />","volume-x":"<path d=\"M11 4.702a.7.7 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.7.7 0 0 0 11 19.298z\" /> <path d=\"m16.5 14.5 5-5\" /> <path d=\"m16.5 9.5 5 5\" />","wallet":"<path d=\"M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1\" /> <path d=\"M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4\" />","wheat":"<path d=\"M2 22 16 8\" /> <path d=\"M3.47 12.53 5 11l1.53 1.53a3.5 3.5 0 0 1 0 4.94L5 19l-1.53-1.53a3.5 3.5 0 0 1 0-4.94\" /> <path d=\"M7.47 8.53 9 7l1.53 1.53a3.5 3.5 0 0 1 0 4.94L9 15l-1.53-1.53a3.5 3.5 0 0 1 0-4.94\" /> <path d=\"M11.47 4.53 13 3l1.53 1.53a3.5 3.5 0 0 1 0 4.94L13 11l-1.53-1.53a3.5 3.5 0 0 1 0-4.94\" /> <path d=\"M20 2h2v2a4 4 0 0 1-4 4h-2V6a4 4 0 0 1 4-4\" /> <path d=\"M11.47 17.47 13 19l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L5 19l1.53-1.53a3.5 3.5 0 0 1 4.94 0\" /> <path d=\"M15.47 13.47 17 15l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L9 15l1.53-1.53a3.5 3.5 0 0 1 4.94 0\" /> <path d=\"M19.47 9.47 21 11l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L13 11l1.53-1.53a3.5 3.5 0 0 1 4.94 0\" />","wrench":"<path d=\"M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z\" />","x":"<path d=\"M18 6 6 18\" /> <path d=\"m6 6 12 12\" />"};
+const esc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+const keys=Object.keys(MAP).sort((a,b)=>b.length-a.length).map(k=>esc(k)+'\\uFE0F?');
+const ANY='[\\u{1F000}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\u{2B00}-\\u{2BFF}\\u{2190}-\\u{21FF}\\u{25A0}-\\u{25FF}\\u{2300}-\\u{23FF}]\\uFE0F?\\u200D?';
+const RE=new RegExp(keys.join('|')+'|'+ANY,'gu');
+const STRIP=new RegExp(ANY,'gu');
+const SKIP=new Set(['SCRIPT','STYLE','TEXTAREA','INPUT','SVG','IFRAME','NOSCRIPT']);
+const plain=s=>String(s).replace(RE,'').replace(/[ \t]{2,}/g,' ').trim();
+function mk(e){
+  e=e.replace(/\uFE0F/g,'');
+  const v=MAP[e]; if(!v) return null;
+  if(v.indexOf('dot:')===0){const d=document.createElement('span');d.className='ic-dot';d.style.background=v.slice(4);d.setAttribute('aria-hidden','true');return d;}
+  const fill=v.slice(-1)==='!', name=fill?v.slice(0,-1):v;
+  const sp=document.createElement('span');sp.className='ic'+(fill?' ic-fill':'');sp.setAttribute('aria-hidden','true');
+  sp.innerHTML='<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">'+ICONS[name]+'</svg>';return sp;
+}
+function proc(t){
+  const v=t.nodeValue; if(!v||!RE.test(v)){RE.lastIndex=0;return;} RE.lastIndex=0;
+  const p=t.parentNode; if(!p||SKIP.has(p.nodeName.toUpperCase())||(p.closest&&p.closest('svg,[data-noicon]'))) return;
+  if(p.nodeName==='OPTION'||p.nodeName==='TITLE'){t.nodeValue=plain(v);return;}
+  const frag=document.createDocumentFragment();let last=0,m;
+  while((m=RE.exec(v))){ if(m.index>last) frag.appendChild(document.createTextNode(v.slice(last,m.index))); const n=mk(m[0]); if(n) frag.appendChild(n); last=RE.lastIndex; }
+  if(last<v.length) frag.appendChild(document.createTextNode(v.slice(last)));
+  p.replaceChild(frag,t);
+}
+function attrs(el){ ['placeholder','title','aria-label','alt','value'].forEach(a=>{ if(a==='value'&&!(el.tagName==='OPTION'||(el.tagName==='INPUT'&&/button|submit/.test(el.type)))) return; const x=el.getAttribute&&el.getAttribute(a); if(x&&RE.test(x)){RE.lastIndex=0; el.setAttribute(a,plain(x));} RE.lastIndex=0; }); }
+function walk(root){
+  if(!root) return;
+  if(root.nodeType===3){proc(root);return;}
+  if(root.nodeType!==1||SKIP.has(root.nodeName.toUpperCase())) return;
+  attrs(root);
+  const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT|NodeFilter.SHOW_ELEMENT,{acceptNode:n=>n.nodeType===1?(SKIP.has(n.nodeName.toUpperCase())||n.closest('svg')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_SKIP):NodeFilter.FILTER_ACCEPT});
+  const texts=[];let n;while((n=w.nextNode())) texts.push(n);
+  texts.forEach(proc);
+  root.querySelectorAll&&root.querySelectorAll('[placeholder],[title],[aria-label],option,input[type=button],input[type=submit]').forEach(attrs);
+}
+let q=new Set(),raf=0;
+function flush(){raf=0;const list=[...q];q=new Set();list.forEach(n=>{if(n.isConnected!==false) walk(n);});}
+function sched(n){q.add(n);if(!raf)raf=requestAnimationFrame?requestAnimationFrame(flush):setTimeout(flush,16);}
+function start(){
+  walk(document.body); document.title=plain(document.title)||document.title;
+  new MutationObserver(ms=>{ms.forEach(m=>{ if(m.type==='childList') m.addedNodes.forEach(n=>{ if(n.nodeType===1||n.nodeType===3) sched(n); }); else if(m.type==='characterData') sched(m.target); });}).observe(document.body,{childList:true,subtree:true,characterData:true});
+  ['confirm','alert','prompt'].forEach(f=>{const o=window[f]; if(typeof o==='function') window[f]=function(m,d){return o.call(window,m==null?m:plain(m),d);};});
+}
+window.__iconize=walk; window.__plainText=plain;
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',start); else start();
+})();
+</script>
+<style id="ux-polish-css">
+/* ===== Usability polish: phone / tablet / desktop ===== */
+:root{color-scheme:light}
+html{-webkit-text-size-adjust:100%;scroll-behavior:smooth}
+body{-webkit-tap-highlight-color:transparent;overscroll-behavior-y:none;-webkit-font-smoothing:antialiased;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+button,[role=button],select,summary,label{touch-action:manipulation}
+button{transition:transform .08s ease,background-color .14s ease,box-shadow .14s ease,opacity .14s ease}
+button:active:not(:disabled){transform:scale(.97)}
+button:disabled{opacity:.5;cursor:not-allowed}
+:focus-visible{outline:3px solid #c8a24a;outline-offset:2px;border-radius:8px}
+summary{list-style:none}summary::-webkit-details-marker{display:none}
+img,video{max-width:100%;height:auto}
+.overflow-x-auto{-webkit-overflow-scrolling:touch}
+@media (pointer:coarse){
+  button,select,summary{min-height:40px}
+  input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea{min-height:42px}
+}
+@media (max-width:640px){
+  input,select,textarea{font-size:16px !important}
+  .text-\[10px\]{font-size:11px !important}
+  .text-\[11px\]{font-size:12px !important}
+  #toast{left:8px !important;right:8px !important;max-width:none !important}
+}
+@media (min-width:768px) and (max-width:1100px){ body{font-size:15.5px} }
+@media (min-width:1280px){ body{font-size:15px} }
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;scroll-behavior:auto !important}}
+@media print{#ap-chip,#toast,nav,.no-print{display:none !important}}
+</style>
 </body>
 </html>
