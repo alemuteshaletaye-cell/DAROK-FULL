@@ -50,16 +50,16 @@ app.get(['/delivery', '/delivery/'], (req, res) => {
         '<meta name="apple-mobile-web-app-title" content="Darik Deliv" />'
       )
       .replace(
-        /<link rel="icon" type="image\/svg\+xml" href="[^"]*"\s*\/?>/,
-        '<link rel="icon" type="image/svg+xml" href="/delivery-icon.svg" />'
+        /<link id="app-icon" rel="icon" type="image\/svg\+xml" href="[^"]*"\s*\/?>|<link rel="icon" type="image\/svg\+xml" href="[^"]*"\s*\/?>/,
+        '<link id="app-icon" rel="icon" type="image/svg+xml" href="./delivery-icon.svg" />'
       )
       .replace(
-        /<link rel="apple-touch-icon" href="[^"]*"\s*\/?>/,
-        '<link rel="apple-touch-icon" href="/delivery-apple-touch-icon.png" />'
+        /<link id="app-apple-icon" rel="apple-touch-icon" href="[^"]*"\s*\/?>|<link rel="apple-touch-icon" href="[^"]*"\s*\/?>/,
+        '<link id="app-apple-icon" rel="apple-touch-icon" href="./delivery-apple-touch-icon.png" />'
       )
       .replace(
-        /<link rel="manifest" href="[^"]*"\s*\/?>/,
-        '<link rel="manifest" href="/delivery.webmanifest" />'
+        /<link id="app-manifest" rel="manifest" href="[^"]*"\s*\/?>|<link rel="manifest" href="[^"]*"\s*\/?>/,
+        '<link id="app-manifest" rel="manifest" href="./delivery.webmanifest" />'
       )
       .replace(
         /<meta name="description" content="[^"]*"\s*\/?>/,

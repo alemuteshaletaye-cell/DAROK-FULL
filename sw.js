@@ -1,24 +1,23 @@
 /* Darik Coffee & Darik Delivery Progressive Web App Service Worker */
-const CACHE_NAME = 'darik-pwa-v2';
+const CACHE_NAME = 'darik-pwa-v3';
 const PRECACHE_URLS = [
-  '/',
-  '/delivery',
-  '/manifest.webmanifest',
-  '/delivery.webmanifest',
-  '/icon.svg',
-  '/delivery-icon.svg',
-  '/apple-touch-icon.png',
-  '/delivery-apple-touch-icon.png',
-  '/pwa-192x192.png',
-  '/pwa-512x512.png',
-  '/delivery-192x192.png',
-  '/delivery-512x512.png'
+  './',
+  './manifest.webmanifest',
+  './delivery.webmanifest',
+  './icon.svg',
+  './delivery-icon.svg',
+  './apple-touch-icon.png',
+  './delivery-apple-touch-icon.png',
+  './pwa-192x192.png',
+  './pwa-512x512.png',
+  './delivery-192x192.png',
+  './delivery-512x512.png'
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => Promise.allSettled(PRECACHE_URLS.map((u) => cache.add(u))))
+      .then((cache) => Promise.allSettled(PRECACHE_URLS.map((u) => cache.add(new URL(u, self.registration.scope).href))))
       .then(() => self.skipWaiting())
   );
 });
@@ -40,7 +39,7 @@ self.addEventListener('fetch', (event) => {
 
   // Never cache live sync, Firebase RTDB, or API calls
   if (
-    url.pathname.startsWith('/api/') ||
+    url.pathname.includes('/api/') ||
     url.hostname.includes('firebaseio.com') ||
     url.hostname.includes('identitytoolkit.googleapis.com') ||
     url.hostname.includes('securetoken.googleapis.com')
@@ -48,7 +47,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation requests: Network-first, fallback to cached page
+  const scopeRoot = self.registration.scope;
+
+  // Navigation requests: Network-first, fallback to cached app shell
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
@@ -61,7 +62,7 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(() =>
           caches.match(req)
-            .then((hit) => hit || caches.match(url.pathname.startsWith('/delivery') ? '/delivery' : '/'))
+            .then((hit) => hit || caches.match(scopeRoot))
         )
     );
     return;

@@ -9,9 +9,24 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Darik Coffee" />
-  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-  <link rel="manifest" href="/manifest.webmanifest" />
+  <link id="app-icon" rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link id="app-apple-icon" rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <link id="app-manifest" rel="manifest" href="./manifest.webmanifest" />
+  <script>
+    (function () {
+      try {
+        var p = location.pathname.replace(/\/+$/, '');
+        var r = new URLSearchParams(location.search).get('role');
+        if (r === 'delivery' || /\/delivery(\.html)?$/i.test(p)) {
+          document.title = 'ዳሪክ ዲሊቨሪ - Darik Delivery | Home Delivery App';
+          var m = document.getElementById('app-manifest'); if (m) m.setAttribute('href', './delivery.webmanifest');
+          var ic = document.getElementById('app-icon'); if (ic) ic.setAttribute('href', './delivery-icon.svg');
+          var ai = document.getElementById('app-apple-icon'); if (ai) ai.setAttribute('href', './delivery-apple-touch-icon.png');
+          var mt = document.querySelector('meta[name="apple-mobile-web-app-title"]'); if (mt) mt.setAttribute('content', 'Darik Deliv');
+        }
+      } catch (e) {}
+    })();
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="preconnect" href="https://darick-a1fb0-default-rtdb.firebaseio.com" />
@@ -1120,7 +1135,7 @@ body {
       }
 
       var role = new URLSearchParams(location.search).get('role');
-      var isDelivRoute = location.pathname.replace(/\/+$/, '') === '/delivery' || role === 'delivery';
+      var isDelivRoute = /\/delivery(\.html)?$/i.test(location.pathname.replace(/\/+$/, '')) || role === 'delivery';
       var staff = role === 'kitchen' || role === 'barista' || role === 'cashier' || role === 'waiter';
       var seen = false; try { seen = sessionStorage.getItem('rv_splash') === '1'; } catch (e) {}
       var el = document.getElementById('splash');
@@ -1340,7 +1355,7 @@ body {
           </span>
           <span class="bg-white/15 text-amber-200 text-xs font-extrabold px-3 py-1.5 rounded-xl shrink-0 whitespace-nowrap">እዘዝ →</span>
         </button>
-        <a href="/delivery" class="bg-amber-400 hover:bg-amber-300 text-emerald-950 rounded-2xl px-4 py-3 shadow-sm flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold transition whitespace-nowrap">
+        <a href="./?role=delivery" class="bg-amber-400 hover:bg-amber-300 text-emerald-950 rounded-2xl px-4 py-3 shadow-sm flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold transition whitespace-nowrap">
           <span>📲</span>
           <span>የዲሊቨሪ አፕ አውርድ</span>
         </a>
@@ -1646,7 +1661,7 @@ body {
       <div id="da-install-banner" class="hidden rounded-3xl brand-gradient text-white p-4 shadow-xl relative overflow-hidden">
         <button type="button" onclick="dismissDeliveryInstallBanner()" aria-label="Dismiss install banner" class="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold flex items-center justify-center">✕</button>
         <div class="flex items-center gap-3.5 pr-6">
-          <img src="/delivery-192x192.png" alt="Darik Delivery App" class="w-14 h-14 rounded-2xl shadow-md shrink-0 bg-[#211510]" />
+          <img src="./delivery-192x192.png" alt="Darik Delivery App" class="w-14 h-14 rounded-2xl shadow-md shrink-0 bg-[#211510]" />
           <div class="min-w-0 flex-1">
             <p class="text-sm sm:text-base font-extrabold leading-tight" data-da-i18n="installTitle">የዳሪክ ዲሊቨሪ አፕ ስልክዎ ላይ ይጫኑ</p>
             <p class="text-[11px] sm:text-xs text-amber-200/90 font-semibold mt-0.5 leading-snug" data-da-i18n="installSub">እንደ መደበኛ አፕ ከስልክዎ ሆም ስክሪን በአንድ ንክኪ ይዘዙ እና ትዕዛዝዎን በቀጥታ ይከታተሉ</p>
@@ -2352,7 +2367,7 @@ body {
             <p class="font-extrabold text-xs">📞 በስልክ አብራርተው ለማዘዝ:</p>
             <a href="tel:0981135201" class="text-base font-black text-amber-700 underline block mt-0.5">0981135201 (ይደውሉ)</a>
           </div>
-          <a href="/delivery" class="brand-gradient hover:opacity-95 text-white text-xs font-extrabold px-3.5 py-2 rounded-xl shadow-sm flex items-center gap-1.5 whitespace-nowrap">
+          <a href="./?role=delivery" class="brand-gradient hover:opacity-95 text-white text-xs font-extrabold px-3.5 py-2 rounded-xl shadow-sm flex items-center gap-1.5 whitespace-nowrap">
             <span>📲</span><span>የዲሊቨሪ አፕ አውርድ</span>
           </a>
         </div>
@@ -2432,7 +2447,7 @@ body {
           <span>🚀</span><span>በአዲስ ገጽ ክፈትና ጫን (Open &amp; Install App)</span>
         </a>
 
-        <a id="btn-modal-delivery-app" href="/delivery" class="w-full bg-[#211510] hover:bg-[#3f271a] text-amber-300 font-extrabold py-3 px-4 rounded-xl text-sm shadow flex items-center justify-center gap-2 text-center transition">
+        <a id="btn-modal-delivery-app" href="./?role=delivery" class="w-full bg-[#211510] hover:bg-[#3f271a] text-amber-300 font-extrabold py-3 px-4 rounded-xl text-sm shadow flex items-center justify-center gap-2 text-center transition">
           <span>🛵</span><span>የዲሊቨሪ አፕ ብቻ ጫን (Darik Delivery App)</span>
         </a>
 
@@ -2978,18 +2993,76 @@ const _localOrderMutations = new Map();
 const _recentlyPaidIds = new Set();
 const _clearedCustomerOrders = new Set();
 let _staffTxChain = Promise.resolve();
+let _staffRemoteReady = false;
+
+function _loadPersistedIdMap(storageKey, maxAgeMs) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(storageKey) || '{}');
+    if (!raw || typeof raw !== 'object') return {};
+    const now = Date.now(), out = {};
+    Object.entries(raw).forEach(([k, ts]) => {
+      if (k && Number(ts) && now - Number(ts) < maxAgeMs) out[k] = Number(ts);
+    });
+    return out;
+  } catch (e) { return {}; }
+}
+function _savePersistedIdMap(storageKey, mapObj) {
+  try {
+    const entries = Object.entries(mapObj || {}).sort((a, b) => b[1] - a[1]).slice(0, 300);
+    localStorage.setItem(storageKey, JSON.stringify(Object.fromEntries(entries)));
+  } catch (e) {}
+}
+
+const _persistedStaffPaid = _loadPersistedIdMap('darik_staff_paid_ids_v1', 7 * 86400000);
+Object.keys(_persistedStaffPaid).forEach(id => _recentlyPaidIds.add(id));
+function recordStaffPaidId(id) {
+  if (!id) return;
+  _recentlyPaidIds.add(id);
+  _persistedStaffPaid[id] = Date.now();
+  _savePersistedIdMap('darik_staff_paid_ids_v1', _persistedStaffPaid);
+}
+function isStaffPaidId(id) {
+  return !!(id && (_recentlyPaidIds.has(id) || _persistedStaffPaid[id]));
+}
+
+const _persistedCustCleared = _loadPersistedIdMap('darik_cleared_orders_v1', 24 * 3600000);
+Object.keys(_persistedCustCleared).forEach(id => _clearedCustomerOrders.add(id));
+function recordClearedCustomerOrder(id) {
+  if (!id) return;
+  _clearedCustomerOrders.add(id);
+  _persistedCustCleared[id] = Date.now();
+  _savePersistedIdMap('darik_cleared_orders_v1', _persistedCustCleared);
+}
+function isCustomerOrderCleared(id) {
+  return !!(id && (_clearedCustomerOrders.has(id) || _persistedCustCleared[id]));
+}
+
+const _persistedCustSent = _loadPersistedIdMap('darik_sent_orders_v1', 24 * 3600000);
+function recordSentCustomerOrderKey(key) {
+  if (!key) return;
+  _persistedCustSent[key] = Date.now();
+  _savePersistedIdMap('darik_sent_orders_v1', _persistedCustSent);
+}
+function isCustomerOrderSentKey(key) {
+  return !!(key && _persistedCustSent[key]);
+}
 
 function markLocalOrderMutation(order, isPaid = false) {
   if (!order || !order.id) return;
   const snap = JSON.parse(JSON.stringify(order));
   _localOrderMutations.set(order.id, { kind: isPaid || snap.status === 'paid' ? 'paid' : 'upsert', order: snap, ts: Date.now() });
-  if (isPaid || snap.status === 'paid') _recentlyPaidIds.add(order.id);
+  if (isPaid || snap.status === 'paid') recordStaffPaidId(order.id);
 }
 
 function persistCustomerLocalOrders() {
   if (typeof syncMode !== 'undefined' && syncMode !== 'customer') return;
   try {
-    const active = (sharedState.orders || []).filter(o => o && o.status !== 'paid' && !_clearedCustomerOrders.has(o.id));
+    const active = (sharedState.orders || []).filter(o => o && o.status !== 'paid' && !isCustomerOrderCleared(o.id));
+    if (!active.length) {
+      try { sessionStorage.removeItem('darik_cust_orders'); } catch (e) {}
+      try { localStorage.removeItem('darik_cust_orders_v2'); } catch (e) {}
+      return;
+    }
     const packed = JSON.stringify({ ts: Date.now(), orders: active });
     try { sessionStorage.setItem('darik_cust_orders', packed); } catch (e) {}
     try { localStorage.setItem('darik_cust_orders_v2', packed); } catch (e) {}
@@ -3001,7 +3074,7 @@ function loadCustomerLocalOrders() {
     const rawStr = localStorage.getItem('darik_cust_orders_v2') || sessionStorage.getItem('darik_cust_orders') || 'null';
     const raw = JSON.parse(rawStr);
     if (!raw || !Array.isArray(raw.orders) || Date.now() - (raw.ts || 0) > 7200000) return [];
-    return raw.orders.filter(o => o && o.id && o.status !== 'paid' && !_clearedCustomerOrders.has(o.id));
+    return raw.orders.filter(o => o && o.id && o.status !== 'paid' && !isCustomerOrderCleared(o.id) && !isStaffPaidId(o.id));
   } catch (e) { return []; }
 }
 
@@ -3115,7 +3188,10 @@ function saveSharedState() {
 
       _staffTxChain = _staffTxChain.catch(() => {}).then(() => dbRef.transaction(cur => {
         cur = (cur && typeof cur === 'object') ? cur : {};
-        const mergedOrders = typeof mergeOrders === 'function' ? mergeOrders(cur.orders, out.orders) : out.orders;
+        const safeLocalOrders = _staffRemoteReady
+          ? out.orders
+          : out.orders.filter(o => o && o.id && _localOrderMutations.has(o.id));
+        const mergedOrders = typeof mergeOrders === 'function' ? mergeOrders(cur.orders, safeLocalOrders) : safeLocalOrders;
 
         const alertMap = new Map();
         normalizeArray(cur.alerts).forEach(a => {
@@ -3381,7 +3457,7 @@ function isDeliveryAppPath() {
   try {
     const p = window.location.pathname.replace(/\/+$/, '');
     const r = new URLSearchParams(window.location.search).get('role');
-    return p === '/delivery' || r === 'delivery';
+    return /\/delivery(\.html)?$/i.test(p) || r === 'delivery';
   } catch (e) { return false; }
 }
 function isForcedCustomerUrl() {
@@ -3444,6 +3520,7 @@ function applyServerPublicPayload(payload) {
       ? { ...DEFAULT_PAYMENT_ACCOUNTS, ...d.paymentAccounts }
       : { ...DEFAULT_PAYMENT_ACCOUNTS };
     sharedState.avail = d.avail || {};
+    if (typeof window.cpReceiveRemote === 'function') window.cpReceiveRemote(d.campaigns !== undefined ? d.campaigns : (d.houseSpecial && d.houseSpecial.campaigns !== undefined ? d.houseSpecial.campaigns : []));
     applyExtraPrices();
     sharedState.hiddenItemIds.forEach(h => { if (cart[h]) delete cart[h]; });
   }
@@ -3660,7 +3737,10 @@ function startStaffSync() {
     syncOffs.push(() => clearInterval(waitAuth));
     return;
   }
-  const cb = s => { if (!window._serverSyncAvailable && s.exists()) handleIncomingState(s.val()); };
+  const cb = s => {
+    _staffRemoteReady = true;
+    if (!window._serverSyncAvailable && s.exists()) handleIncomingState(s.val());
+  };
   const vcb = e => { window._lastSyncErr = String((e && (e.code || e.message)) || e || 'listen error'); updateSyncBadgeUi(); console.warn('state listen', e); };
   dbRef.on('value', cb, vcb); syncOffs.push(() => dbRef.off('value', cb));
   const inc = db.ref('incoming');
@@ -3712,15 +3792,25 @@ function processIncoming(m) {
     d.items = normalizeArray(d.items); d.pendingItems = normalizeArray(d.pendingItems);
     d.phones = getUniqueValidPhones([d.phone, ...normalizeArray(d.phones)]);
     d.presenceCheckins = normalizeArray(d.presenceCheckins);
-    if (_recentlyPaidIds.has(d.id)) return Promise.resolve({ ok: true });
-    if (S.orders.some(o => orderKey(o) === orderKey(d) || o.id === d.id)) {
-      const existingById = S.orders.find(o => o.id === d.id);
-      if (existingById) markLocalOrderMutation(existingById, existingById.status === 'paid');
+    delete d._needsCloudSend;
+    if (!d.id || isStaffPaidId(d.id)) { publishMirrors(); return Promise.resolve({ ok: true }); }
+    if (d.createdTs && Date.now() - Number(d.createdTs) > 3 * 3600000) { publishMirrors(); return Promise.resolve({ ok: true }); }
+    const existingById = S.orders.find(o => o && (orderKey(o) === orderKey(d) || o.id === d.id));
+    if (existingById) {
+      if (existingById.status === 'paid') {
+        recordStaffPaidId(existingById.id);
+        publishMirrors();
+        return Promise.resolve({ ok: true });
+      }
+      markLocalOrderMutation(existingById, false);
       return saveSharedState();
     }
     const ex = d.table === '🛵 Delivery' ? null : getActiveTableOrder(d.table);
     if (ex) {
-      ex.pendingItems = [...normalizeArray(ex.pendingItems), ...d.items];
+      const exUids = new Set([...normalizeArray(ex.items), ...normalizeArray(ex.pendingItems)].map(x => x && x.uid).filter(Boolean));
+      const freshItems = d.items.filter(x => x && (!x.uid || !exUids.has(x.uid)));
+      if (!freshItems.length) return Promise.resolve({ ok: true });
+      ex.pendingItems = [...normalizeArray(ex.pendingItems), ...freshItems];
       ex.pendingTip = (Number(ex.pendingTip) || 0) + Number(d.tip || 0);
       ex.guestCount = Math.max(Number(ex.guestCount) || 1, Number(d.guestCount) || 1);
       if (d.phones.length) {
@@ -3733,11 +3823,15 @@ function processIncoming(m) {
       markLocalOrderMutation(d, false);
     }
   } else if (m.type === 'addon') {
-    const o = S.orders.find(x => x.id === d.orderId && x.status !== 'paid') || getActiveTableOrder(d.table);
+    if (d.orderId && isStaffPaidId(d.orderId)) { publishMirrors(); return Promise.resolve({ ok: true }); }
+    const exact = d.orderId ? S.orders.find(x => x && x.id === d.orderId) : null;
+    if (exact && exact.status === 'paid') { recordStaffPaidId(exact.id); publishMirrors(); return Promise.resolve({ ok: true }); }
+    const o = (exact && exact.status !== 'paid') ? exact : getActiveTableOrder(d.table);
     if (o) {
       const prevPend = normalizeArray(o.pendingItems);
-      const prevUids = new Set(prevPend.map(x => x.uid));
-      const newPend = normalizeArray(d.pendingItems).filter(x => !prevUids.has(x.uid));
+      const prevUids = new Set([...normalizeArray(o.items), ...prevPend].map(x => x && x.uid).filter(Boolean));
+      const newPend = normalizeArray(d.pendingItems).filter(x => x && !prevUids.has(x.uid));
+      if (!newPend.length && !(Number(d.pendingTip) > 0)) return Promise.resolve({ ok: true });
       o.pendingItems = [...prevPend, ...newPend];
       o.pendingTip = (Number(o.pendingTip) || 0) + Number(d.pendingTip || 0);
       if (d.guestCount) o.guestCount = Math.max(Number(o.guestCount) || 1, Number(d.guestCount) || 1);
@@ -3872,6 +3966,7 @@ function startCustomerSync() {
       ? { ...DEFAULT_PAYMENT_ACCOUNTS, ...d.paymentAccounts }
       : { ...DEFAULT_PAYMENT_ACCOUNTS };
     sharedState.avail = d.avail || {};
+    if (typeof window.cpReceiveRemote === 'function') window.cpReceiveRemote(d.campaigns !== undefined ? d.campaigns : (d.houseSpecial && d.houseSpecial.campaigns !== undefined ? d.houseSpecial.campaigns : []));
     applyExtraPrices();
     sharedState.hiddenItemIds.forEach(h => { if (cart[h]) delete cart[h]; });
     renderAllViews();
@@ -3892,11 +3987,15 @@ function applyMirror(m, matchFn, cacheKey) {
   const sig = JSON.stringify(m || null);
   const local = sharedState.orders.find(matchFn), keep = sharedState.orders.filter(o => !matchFn(o));
   if (m && (m.clearedAt || m.status === 'paid')) {
-    if (m.clearedOrderId) _clearedCustomerOrders.add(m.clearedOrderId);
-    if (local && local.id) { _clearedCustomerOrders.add(local.id); wipeCustomerPhoneMemory(local.id); }
+    if (m.clearedOrderId) recordClearedCustomerOrder(m.clearedOrderId);
+    if (local && local.id) { recordClearedCustomerOrder(local.id); wipeCustomerPhoneMemory(local.id); }
     sharedState.orders = keep;
     isAddonMode = false;
     persistCustomerLocalOrders();
+    try {
+      const ob = loadPersistentOutbox().filter(x => !(x && x.data && (x.data.id === m.clearedOrderId || (local && x.data.id === local.id) || (x.data.orderId && (x.data.orderId === m.clearedOrderId || (local && x.data.orderId === local.id))))));
+      savePersistentOutbox(ob);
+    } catch (e) {}
     if (local) {
       if (typeof closeGroupVerifyModal === 'function') closeGroupVerifyModal();
       const inv = document.getElementById('modal-draw-invite');
@@ -3914,7 +4013,9 @@ function applyMirror(m, matchFn, cacheKey) {
     m.pendingItems = normalizeArray(m.pendingItems);
     m.phones = normalizeArray(m.phones);
     m.presenceCheckins = normalizeArray(m.presenceCheckins);
+    m._needsCloudSend = false;
     mirrorSeen.add(m.id);
+    recordSentCustomerOrderKey(orderKey(m));
     outbox.pend[m.id] = m.pendingItems.length;
     outbox.pendTip[m.id] = Number(m.pendingTip) || 0;
     if (local && local.id === m.id) {
@@ -3930,9 +4031,10 @@ function applyMirror(m, matchFn, cacheKey) {
     if (!document.getElementById('modal-group-verify')?.classList.contains('hidden') && window._gvOrderId === m.id && typeof renderGroupVerifyModal === 'function') {
       renderGroupVerifyModal(m.id);
     }
-  } else if (local && !mirrorSeen.has(local.id) && !_clearedCustomerOrders.has(local.id) && Date.now() - (local.createdTs || 0) < 180000) {
+  } else if (local && local._needsCloudSend === true && !mirrorSeen.has(local.id) && !isCustomerOrderCleared(local.id) && Date.now() - (local.createdTs || 0) < 180000) {
     /* ገና ወደ ካሸር አልደረሰም፤ የራሱን ቅጂ ያቆያል */
   } else {
+    if (local && local.id && !local._needsCloudSend) recordClearedCustomerOrder(local.id);
     sharedState.orders = keep;
     persistCustomerLocalOrders();
   }
@@ -4006,11 +4108,12 @@ function collectPendingCustomerOps() {
   });
 
   (sharedState.orders || []).forEach(o => {
-    if (!o || !o.id) return;
+    if (!o || !o.id || o.status === 'paid' || isCustomerOrderCleared(o.id) || isStaffPaidId(o.id)) return;
     const k = orderKey(o);
-    if (mirrorSeen.has(o.id) || outbox.orders.has(k)) {
+    const alreadySent = mirrorSeen.has(o.id) || outbox.orders.has(k) || isCustomerOrderSentKey(k) || o._needsCloudSend !== true;
+    if (alreadySent) {
       const n = normalizeArray(o.pendingItems), had = outbox.pend[o.id] || 0;
-      if (n.length > had) {
+      if (n.length > had && mirrorSeen.has(o.id)) {
         const opKey = 'add_' + o.id + '_' + n.length;
         if (!inFlightOps.has(opKey)) {
           const prevTip = outbox.pendTip[o.id] || 0;
@@ -4030,7 +4133,7 @@ function collectPendingCustomerOps() {
         instantDraw: o.instantDraw || null
       };
       const metaSig = JSON.stringify(metaObj);
-      if (outbox.orderMeta[o.id] !== metaSig) {
+      if (mirrorSeen.has(o.id) && outbox.orderMeta[o.id] && outbox.orderMeta[o.id] !== metaSig) {
         const opKey = 'gmeta_' + o.id + '_' + metaSig.length;
         if (!inFlightOps.has(opKey)) {
           ops.push({
@@ -4039,11 +4142,23 @@ function collectPendingCustomerOps() {
             commit: () => { outbox.orderMeta[o.id] = metaSig; }
           });
         }
+      } else if (mirrorSeen.has(o.id) && !outbox.orderMeta[o.id]) {
+        outbox.orderMeta[o.id] = metaSig;
       }
-    } else {
+    } else if (o._needsCloudSend === true && (!o.createdTs || Date.now() - Number(o.createdTs) < 900000)) {
       const opKey = 'ord_' + k;
       if (!inFlightOps.has(opKey)) {
-        ops.push({ opKey, opId: opKey, type: 'order', data: o, commit: () => outbox.orders.add(k) });
+        const cleanCopy = { ...o };
+        delete cleanCopy._needsCloudSend;
+        ops.push({
+          opKey, opId: opKey, type: 'order', data: cleanCopy,
+          commit: () => {
+            o._needsCloudSend = false;
+            outbox.orders.add(k);
+            recordSentCustomerOrderKey(k);
+            persistCustomerLocalOrders();
+          }
+        });
       }
     }
   });
@@ -4162,19 +4277,21 @@ document.addEventListener('visibilitychange', () => {
 
 function initSyncListeners() {
   try {
-    const local = JSON.parse(localStorage.getItem('darik_cafe_shared_v1'));
-    if (local) {
-      sharedState.orders = normalizeArray(local.orders);
-      sharedState.alerts = applyLocalAckGuards(local.alerts);
-      sharedState.hiddenItemIds = normalizeArray(local.hiddenItemIds);
-      sharedState.ratings = normalizeArray(local.ratings);
-      sharedState.itemImages = (local.itemImages && typeof local.itemImages === 'object') ? local.itemImages : {};
-      sharedState.pins = (local.pins && typeof local.pins === 'object') ? local.pins : {};
-      if (local.deliveryFee !== undefined && local.deliveryFee !== null) sharedState.deliveryFee = Number(local.deliveryFee);
-      sharedState.extraPrices = (local.extraPrices && typeof local.extraPrices === 'object') ? local.extraPrices : {};
-      if (Array.isArray(local.waiters)) sharedState.waiters = normalizeArray(local.waiters);
-      applyExtraPrices();
-      if (local.houseSpecial) sharedState.houseSpecial = { ...DEFAULT_HOUSE_SPECIAL, ...local.houseSpecial };
+    if (!isForcedCustomerUrl()) {
+      const local = JSON.parse(localStorage.getItem('darik_cafe_shared_v1'));
+      if (local) {
+        sharedState.orders = normalizeArray(local.orders);
+        sharedState.alerts = applyLocalAckGuards(local.alerts);
+        sharedState.hiddenItemIds = normalizeArray(local.hiddenItemIds);
+        sharedState.ratings = normalizeArray(local.ratings);
+        sharedState.itemImages = (local.itemImages && typeof local.itemImages === 'object') ? local.itemImages : {};
+        sharedState.pins = (local.pins && typeof local.pins === 'object') ? local.pins : {};
+        if (local.deliveryFee !== undefined && local.deliveryFee !== null) sharedState.deliveryFee = Number(local.deliveryFee);
+        sharedState.extraPrices = (local.extraPrices && typeof local.extraPrices === 'object') ? local.extraPrices : {};
+        if (Array.isArray(local.waiters)) sharedState.waiters = normalizeArray(local.waiters);
+        applyExtraPrices();
+        if (local.houseSpecial) sharedState.houseSpecial = { ...DEFAULT_HOUSE_SPECIAL, ...local.houseSpecial };
+      }
     }
   } catch (e) {}
 
@@ -4503,7 +4620,7 @@ function initRouting() {
 
 function populateRoleUrlsModal() {
   const base = window.location.origin + window.location.pathname;
-  const delivAppUrl = `${window.location.origin}/delivery`;
+  const delivAppUrl = `${base}?role=delivery`;
   const links = [
     { label: '1. ደንበኛ (Customer Table 1)', url: `${base}?role=customer&table=1` },
     { label: '2. 🛵 የደንበኛ ዲሊቨሪ አፕ (Installable Delivery App)', url: delivAppUrl },
@@ -4555,6 +4672,7 @@ function switchTab(tabName) {
   }
   updateSoundToggleUi();
   renderAllViews();
+  if (typeof window.cpCustomerTick === 'function') window.cpCustomerTick();
 }
 
 function toggleModal(id, show) {
@@ -5197,7 +5315,8 @@ async function submitCustomerOrder() {
       seenKitchen: false,
       seenBarista: false,
       createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      createdTs: Date.now()
+      createdTs: Date.now(),
+      _needsCloudSend: true
     };
     sharedState.orders.unshift(orderObj);
     targetOrder = orderObj;
@@ -6402,6 +6521,9 @@ function openCashierTableModal(tableNum) {
         <button type="button" onclick="printConfirmedOrderPaper('${order.id}', 'order')" class="bg-[#f5ede0] hover:bg-[#ebdecb] text-emerald-950 font-extrabold py-3 px-4 rounded-xl text-xs sm:text-sm whitespace-nowrap">
           🖨️ ትዕዛዝ አትም
         </button>
+        <button type="button" onclick="voidTableOrder('${order.id}')" class="bg-red-50 hover:bg-red-100 text-red-700 font-extrabold py-3 px-3.5 rounded-xl text-xs sm:text-sm whitespace-nowrap">
+          🗑️ ሰርዝ
+        </button>
         <button onclick="confirmTablePaid('${order.id}')" class="flex-1 brand-gradient hover:opacity-95 text-white font-extrabold py-3.5 px-4 rounded-xl shadow-lg text-sm">
           💵 ክፍያ ዝጋና ወረቀት አትም
         </button>
@@ -6483,6 +6605,44 @@ function confirmTablePaid(orderId) {
   if (typeof printConfirmedOrderPaper === 'function') {
     printConfirmedOrderPaper(order, 'receipt');
   }
+}
+
+async function voidTableOrder(orderId) {
+  const order = sharedState.orders.find(o => o.id === orderId);
+  if (!order) return;
+  const loc = formatOrderLoc(order.table);
+  const ok = typeof dkConfirm === 'function'
+    ? await dkConfirm(`${loc} (${order.id}) ትዕዛዝን በቋሚነት መሰረዝ ይፈልጋሉ? (ከኪችን፣ ባሬስታ እና ጠረጴዛ ይወገዳል — እንደ ሽያጭ አይቆጠርም)`)
+    : true;
+  if (!ok) return;
+  const tblNum = Number(order.table);
+  const nowTs = Date.now();
+  const voidOne = (ord) => {
+    if (!ord) return;
+    ord.status = 'paid';
+    ord.voided = true;
+    ord.mergedInto = 'VOID';
+    ord.payMethod = 'void';
+    ord.total = 0;
+    ord.tip = 0;
+    ord.pendingTip = 0;
+    ord.pendingItems = [];
+    ord.paidTs = nowTs;
+    ord.paidAt = nowTime();
+    markLocalOrderMutation(ord, true);
+  };
+  voidOne(order);
+  if (tblNum && order.table !== '🛵 Delivery' && order.table !== 'Takeaway') {
+    (sharedState.orders || []).forEach(other => {
+      if (other && other.id !== order.id && Number(other.table) === tblNum && other.status !== 'paid') {
+        voidOne(other);
+      }
+    });
+  }
+  saveSharedState();
+  publishMirrors();
+  toggleModal('modal-table-detail', false);
+  showToast(`🗑️ ${loc} ትዕዛዝ ተሰርዟል — ጠረጴዛው ነጻ ሆኗል!`);
 }
 
 function showFiscalReceiptGuide(orderId) {
@@ -6709,7 +6869,7 @@ async function submitDeliveryOrder() {
     deliveryStatus: 'new', paymentStatus: 'pending', hasProof: true, driver: '', customerName: name, address: address || 'በካርታ', phone, mapUrl, items, pendingItems: [], tip: 0,
     total: items.reduce((a, i) => a + i.price * i.qty, 0),
     note: `አድራሻ: ${address || 'በካርታ'} | ስልክ: ${phone} | ስም: ${name}`,
-    seenKitchen: false, seenBarista: false, createdAt: nowTime(), createdTs: Date.now()
+    seenKitchen: false, seenBarista: false, createdAt: nowTime(), createdTs: Date.now(), _needsCloudSend: true
   };
   try {
     if (window._serverSyncAvailable) {
@@ -6856,6 +7016,7 @@ try {
     if (typeof refreshRoleUrlsBtn === 'function') refreshRoleUrlsBtn();
     authResolve();
     if (!window._serverSyncAvailable && typeof startSync === 'function' && typeof dbRef !== 'undefined' && dbRef) startSync();
+    if (typeof window.cpAttach === 'function') window.cpAttach(true);
     if (typeof renderAllViews === 'function' && document.readyState !== 'loading') { try { renderAllViews(); } catch (e) {} }
   });
 } catch (e) { console.warn('Auth init failed', e); authResolve(); }
@@ -7844,7 +8005,7 @@ function payFinalize() {
   document.getElementById('modal-pay').classList.add('hidden'); audit('payment', `#${o.table} ${t} ETB (${used.join('+')})`, waiterName); _payBase(o.id); setTimeout(renderFin, 400);
 }
 /* finance */
-function todaysPaid() { const d = dayKey(); return sharedState.orders.filter(o => o.status === 'paid' && dayKey(o.paidTs || o.createdTs) === d); }
+function todaysPaid() { const d = dayKey(); return sharedState.orders.filter(o => o && o.status === 'paid' && !o.voided && !o.mergedInto && dayKey(o.paidTs || o.createdTs) === d); }
 function money(n) { return Math.round(n).toLocaleString(); }
 function renderFin() {
   const el = document.getElementById('fin-card'); if (!el) return; const d = dayKey(), os = todaysPaid(), f = finState || {};
@@ -8323,7 +8484,7 @@ setInterval(() => { if (currentTab === 'live') renderLive(); }, 5000);
 #view-kitchen *,#view-barista *,#view-cashier *,#view-waiter *,#view-live *,#view-stock *{animation:none!important;transition:none!important}
 #view-kitchen .dk-card:hover,#view-barista .dk-card:hover,#view-cashier .dk-card:hover,#view-waiter .dk-card:hover,#view-live .dk-card:hover,#view-stock .dk-card:hover{transform:none!important}
 </style>
-<script>document.body.dataset.role = (location.pathname.replace(/\/+$/, '') === '/delivery' || new URLSearchParams(location.search).get('role') === 'delivery') ? 'delivery' : (new URLSearchParams(location.search).get('role') || 'staff');</script>
+<script>document.body.dataset.role = (/\/delivery(\.html)?$/i.test(location.pathname.replace(/\/+$/, '')) || new URLSearchParams(location.search).get('role') === 'delivery') ? 'delivery' : (new URLSearchParams(location.search).get('role') || 'staff');</script>
 <!-- Group Draw Opt-In Prompt Modal -->
 <div id="modal-draw-invite" class="hidden fixed inset-0 z-[93] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target===this)dismissDrawInvite()">
   <div class="bg-white rounded-3xl p-6 w-full max-w-md shadow-2xl space-y-4 text-center">
@@ -9023,10 +9184,18 @@ function mergeOrders(remote, local) {
   (local || []).forEach(l => {
     if (!l || !l.id) return;
     const r = byId.get(l.id);
-    if (!r) { out.push(l); return; }
+    if (!r) {
+      const isFreshLocal = _localOrderMutations.has(l.id) || (l.status !== 'paid' && l.createdTs && now - Number(l.createdTs) < 300000);
+      if (isFreshLocal) {
+        if (isStaffPaidId(l.id) && l.status !== 'paid') { l.status = 'paid'; l.paidTs = l.paidTs || now; }
+        out.push(l);
+      }
+      return;
+    }
     byId.delete(l.id);
     if (l.status === 'paid' && r.status !== 'paid') { out.push(l); return; }
     if (r.status === 'paid' && l.status !== 'paid') { out.push(r); return; }
+    if (isStaffPaidId(l.id) && l.status !== 'paid') { out.push({ ...r, ...l, status: 'paid', paidTs: l.paidTs || r.paidTs || now }); return; }
     const li = normalizeArray(l.items), have = new Set(li.map(i => i.uid));
     let addedFood = false, addedDrink = false;
     r.items.forEach(ri => {
@@ -9074,7 +9243,18 @@ function mergeOrders(remote, local) {
     l.total = li.reduce((s, x) => s + (Number(x.price) || 0) * (Number(x.qty) || 1), 0) + (Number(l.tip) || 0);
     out.push(l);
   });
-  byId.forEach(r => { if (r.status !== 'paid' && !_recentlyPaidIds.has(r.id) && r.createdTs && now - r.createdTs < 43200000) out.unshift(r); });
+  const keepWindow = typeof LIVE_MS === 'number' ? LIVE_MS : 3 * 86400000;
+  byId.forEach(r => {
+    if (!r || !r.id) return;
+    const age = now - Number(r.paidTs || r.createdTs || 0);
+    if (r.status === 'paid') {
+      if (age < keepWindow) out.push(r);
+    } else if (isStaffPaidId(r.id)) {
+      out.push({ ...r, status: 'paid', paidTs: r.paidTs || now });
+    } else if (r.createdTs && now - Number(r.createdTs) < 43200000) {
+      out.unshift(r);
+    }
+  });
   return JSON.parse(JSON.stringify(out));
 }
 function readyList() { const r = []; sharedState.orders.forEach(o => { if (o.status === 'paid' || o.deliveryStatus) return; o.items.forEach(i => { if (i.ready && !i.served && i.cat !== 'service') r.push({ o, i }); }); }); return r; }
@@ -11013,7 +11193,7 @@ setInterval(async () => {
     if (delivLink) delivLink.classList.toggle('hidden', isDeliv);
     if (nativeBtn) nativeBtn.classList.toggle('hidden', !deferredInstallPrompt);
     if (openBtn) {
-      openBtn.href = isDeliv ? (window.location.origin + '/delivery') : window.location.href;
+      openBtn.href = isDeliv ? new URL('./?role=delivery', window.location.href).href : window.location.href;
       openBtn.classList.toggle('hidden', !!deferredInstallPrompt || !isInIframe());
     }
     if (typeof window.updateDeliveryInstallBanner === 'function') window.updateDeliveryInstallBanner();
@@ -11113,7 +11293,7 @@ setInterval(async () => {
     try {
       const isDeliv = typeof isDeliveryAppPath === 'function' && isDeliveryAppPath();
       const fallbackManifest = {
-        id: isDeliv ? '/delivery' : '/',
+        id: isDeliv ? './?role=delivery' : './',
         name: isDeliv ? 'ዳሪክ ዲሊቨሪ - Darik Delivery' : 'ዳሪክ ቡና - Darik Coffee',
         short_name: isDeliv ? 'Darik Deliv' : 'Darik Coffee',
         start_url: location.href,
@@ -11129,7 +11309,7 @@ setInterval(async () => {
     } catch (e) {}
   }
 
-  // Register production Service Worker (/sw.js) for true offline & native installability
+  // Register production Service Worker (./sw.js) for true offline & native installability
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.getRegistrations().then((regs) => {
@@ -11138,7 +11318,7 @@ setInterval(async () => {
           if (url.includes('dev-sw.js')) reg.unregister().catch(() => {});
         });
       }).catch(() => {}).finally(() => {
-        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+        navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
       });
     });
   }
@@ -11207,17 +11387,46 @@ const $=id=>document.getElementById(id);
 const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const NA=a=>Array.isArray(a)?a:(a&&typeof a==='object'?Object.values(a):[]);
 const fmt=n=>Math.round(Number(n)||0).toLocaleString('en-US');
-let cpList=null,cpSynced=false,cpSyncErr='';
+let cpList=null,cpSynced=false,cpSyncErr='',cpRef=null,cpCb=null,cpPreviewUntil=0;
+function cpHasAuth(){
+  if(typeof authUser!=='undefined'&&authUser)return true;
+  try{return !!(window.firebase&&firebase.auth&&firebase.auth().currentUser);}catch(e){return false;}
+}
+function cpReceiveRemote(val){
+  if(val===undefined)return;
+  cpList=NA(val).filter(c=>c&&c.id);
+  cpSyncErr='';
+  try{renderCampaignsAdmin();}catch(e){}
+  try{cpCustomerTick();}catch(e){}
+}
 function campaigns(){
-  if(cpList)return cpList.filter(c=>c&&c.id);
+  if(Array.isArray(cpList))return cpList.filter(c=>c&&c.id);
   const hs=(typeof sharedState!=='undefined'&&sharedState.houseSpecial)||{};return NA(hs.campaigns).filter(c=>c&&c.id);
 }
-function cpAttach(){
-  if(cpSynced||window._serverSyncAvailable||typeof db==='undefined'||!db)return;
+function cpAttach(force){
+  if(window._serverSyncAvailable||typeof db==='undefined'||!db)return;
+  if(!cpHasAuth())return; // wait for Firebase auth (anonymous or Google) to avoid PERMISSION_DENIED lock-out
+  if(cpSynced&&!force)return;
   try{
-    db.ref('public_config/campaigns').on('value',snap=>{cpList=NA(snap.val());cpSyncErr='';renderCampaignsAdmin();cpCustomerTick();},e=>{cpSyncErr=String(e&&(e.code||e.message)||e);});
+    if(cpRef&&cpCb){try{cpRef.off('value',cpCb);}catch(e){}}
+    cpRef=db.ref('public_config/campaigns');
+    cpCb=snap=>{
+      const v=snap.val();
+      if(v!=null){cpList=NA(v).filter(c=>c&&c.id);}
+      else{
+        const hs=(typeof sharedState!=='undefined'&&sharedState.houseSpecial)||{};
+        cpList=NA(hs.campaigns).filter(c=>c&&c.id);
+      }
+      cpSyncErr='';
+      renderCampaignsAdmin();
+      cpCustomerTick();
+    };
     cpSynced=true;
-  }catch(e){cpSyncErr=String(e&&e.message||e);}
+    cpRef.on('value',cpCb,e=>{
+      cpSyncErr=String(e&&(e.code||e.message)||e);
+      cpSynced=false; // reset so retry attaches once auth/network is ready
+    });
+  }catch(e){cpSyncErr=String(e&&e.message||e);cpSynced=false;}
 }
 function campState(c,now=Date.now()){if(!c.on)return 'off';if(now<c.startTs)return 'soon';if(now>c.endTs)return 'past';return 'live';}
 let cpErr='';
@@ -11236,7 +11445,9 @@ async function saveCampaigns(list){
   if(!window._serverSyncAvailable&&typeof db!=='undefined'&&db){ // direct, small write: does not depend on the big shared-state rules
     try{
       await db.ref('public_config/campaigns').set(list.length?list:null);
-      cpList=list.slice();cpErr='';return {ok:true};
+      cpList=list.slice();
+      if(typeof sharedState!=='undefined'&&sharedState.houseSpecial)sharedState.houseSpecial.campaigns=list.slice();
+      cpErr='';cpCustomerTick();return {ok:true};
     }catch(e){
       cpErr=explainErr(e&&(e.code||e.message))+'\n(ቴክኒካዊ መልዕክት: '+String(e&&(e.code||e.message)).slice(0,200)+' — ቦታ: public_config/campaigns)';
       return {ok:false,error:String(e&&(e.code||e.message))};
@@ -11248,7 +11459,7 @@ async function saveCampaigns(list){
   if(r&&r.ok===false){ // never pretend it was saved
     sharedState.houseSpecial=Object.assign({},base,prevHs||{});sharedState.houseSpecial.campaigns=prev;
     cpErr=explainErr(r.error)+(r.error&&r.error!=='not-owner'?'\n(ቴክኒካዊ መልዕክት: '+String(r.error).slice(0,240)+')':'');
-  }else cpErr='';
+  }else{cpList=list.slice();cpErr='';cpCustomerTick();}
   return r||{ok:true};
 }
 const toInput=ts=>{const d=new Date(ts);return ymd(d)+'T'+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
@@ -11272,7 +11483,25 @@ async function cpSave(){
 }
 async function cpDel(id){if(!(await dkConfirm('ይህ ዘመቻ ይሰረዝ?')))return;const r=await saveCampaigns(campaigns().filter(x=>x.id!==id));showToast(r&&r.ok===false?'መሰረዝ አልተሳካም':'ዘመቻው ተሰርዟል');renderCampaignsAdmin(true);}
 async function cpToggle(id){const r=await saveCampaigns(campaigns().map(x=>x.id===id?Object.assign({},x,{on:!x.on}):x));if(r&&r.ok===false)showToast('አልተሳካም');renderCampaignsAdmin(true);}
-function cpPreview(id){const c=id?campaigns().find(x=>x.id===id):cpEdit;if(!c)return;showCard(c,true);runAnim(c.anim,5000,true);showBanner(c,true);}
+function cpPreview(id){
+  let c=id?campaigns().find(x=>x.id===id):null;
+  if(!c&&cpEdit){
+    const g=i=>($(i)||{}).value;
+    c=Object.assign({},cpEdit,{
+      title:String(g('cp-title')||cpEdit.title||'የበዓል ቅድመ እይታ').trim(),
+      msg:String(g('cp-msg')||cpEdit.msg||'').trim(),
+      anim:g('cp-anim')||cpEdit.anim||'confetti',
+      theme:g('cp-theme')||cpEdit.theme||'gold',
+      mode:g('cp-mode')||cpEdit.mode||'both'
+    });
+  }
+  if(!c)return;
+  cpPreviewUntil=Date.now()+8000;
+  stopAnim(true);
+  if(c.mode!=='banner')showCard(c,true);
+  if(c.mode!=='card')showBanner(c,true);
+  if(c.anim&&c.anim!=='none')runAnim(c.anim,5000,true);
+}
 /* ---------- campaigns: admin UI (owner, live page) ---------- */
 const STATE_CH={live:['ንቁ','#059669'],soon:['የታቀደ','#d97706'],past:['አልፏል','#6b7280'],off:['ጠፍቷል','#9ca3af']};
 function renderCampaignsAdmin(force){
@@ -11305,7 +11534,7 @@ function showBanner(c,force){
   if(b&&b.dataset.cid===c.id&&b.dataset.sig===(c.title+'|'+c.msg+'|'+c.theme))return; // already showing, do not rebuild every tick
   if(!b){b=document.createElement('div');b.id='cp-banner';document.body.appendChild(b);}
   b.dataset.cid=c.id;b.dataset.sig=c.title+'|'+c.msg+'|'+c.theme;
-  b.style.cssText='position:fixed;top:0;left:0;right:0;z-index:70;color:#fff;font-weight:800;font-size:13px;padding:calc(8px + env(safe-area-inset-top)) 44px 8px 14px;text-align:center;background:'+themeGrad(c.theme)+';box-shadow:0 6px 18px -8px rgba(0,0,0,.45);text-shadow:0 1px 2px rgba(0,0,0,.35)';
+  b.style.cssText='position:fixed;top:0;left:0;right:0;z-index:9995;color:#fff;font-weight:800;font-size:13px;padding:calc(8px + env(safe-area-inset-top)) 44px 8px 14px;text-align:center;background:'+themeGrad(c.theme)+';box-shadow:0 6px 18px -8px rgba(0,0,0,.45);text-shadow:0 1px 2px rgba(0,0,0,.35)';
   b.innerHTML='<span>'+E(c.title)+(c.msg?' — '+E(c.msg):'')+'</span><button aria-label="ዝጋ" style="position:absolute;right:8px;top:calc(4px + env(safe-area-inset-top));width:32px;height:32px;border:0;background:rgba(255,255,255,.2);color:#fff;border-radius:50%;font-size:18px;line-height:1">&times;</button>';
   b.querySelector('button').onclick=e=>{e.stopPropagation();(cpRt[c.id]=cpRt[c.id]||{}).bHide=Date.now()+60000;b.remove();document.body.style.paddingTop='';};
   b.style.cursor='pointer';b.onclick=()=>showCard(c,true);
@@ -11322,15 +11551,17 @@ function showCard(c,force){
 let animBusy=false,animPreview=false,animStop=null;
 function stopAnim(force){if(animStop&&(force||!animPreview))animStop();}
 function runAnim(kind,ms,isPreview){
-  if(!kind||kind==='none'||animBusy)return;
-  if(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  if(!kind||kind==='none')return;
+  if(animBusy){if(isPreview)stopAnim(true);else return;}
+  const reduced=!!(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   animBusy=true;animPreview=!!isPreview;window.__animCount=(window.__animCount||0)+1;
-  const cv=document.createElement('canvas');cv.style.cssText='position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:9997';document.body.appendChild(cv);
+  const cv=document.createElement('canvas');cv.style.cssText='position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:9999';document.body.appendChild(cv);
   const dpr=Math.min(window.devicePixelRatio||1,2),W=cv.width=innerWidth*dpr,H=cv.height=innerHeight*dpr,ctx=cv.getContext&&cv.getContext('2d');
   if(!ctx){cv.remove();animBusy=false;animPreview=false;return;}
   let stopped=false;
   animStop=()=>{stopped=true;cv.remove();animBusy=false;animPreview=false;animStop=null;};
-  const N=Math.min(70,Math.max(24,Math.floor(innerWidth/12))),COL=['#c8a24a','#059669','#dc2626','#2563eb','#f59e0b','#ffffff'],P=[];
+  const baseN=Math.min(70,Math.max(24,Math.floor(innerWidth/12)));
+  const N=reduced?Math.max(14,Math.floor(baseN*0.45)):baseN,COL=['#c8a24a','#059669','#dc2626','#2563eb','#f59e0b','#ffffff'],P=[];
   const rise=kind==='balloons'||kind==='hearts';
   for(let i=0;i<N;i++)P.push({x:Math.random()*W,y:rise?H+Math.random()*H*.6:-Math.random()*H*.8,vx:(Math.random()-.5)*.8*dpr,vy:(rise?-1:1)*(.9+Math.random()*1.6)*dpr,s:(6+Math.random()*9)*dpr,a:Math.random()*6.28,va:(Math.random()-.5)*.08,c:COL[i%COL.length],ph:Math.random()*6.28});
   const t0=performance.now();
@@ -11356,7 +11587,11 @@ function runAnim(kind,ms,isPreview){
   requestAnimationFrame(frame);
 }
 function cpCustomerTick(){
-  if(typeof currentTab==='undefined'||currentTab!=='customer'){showBanner(null,false);stopAnim(false);return;}
+  const onCustomerView=typeof currentTab!=='undefined'&&(currentTab==='customer'||currentTab==='delivery');
+  if(!onCustomerView){
+    if(Date.now()<cpPreviewUntil)return;
+    showBanner(null,false);stopAnim(false);return;
+  }
   const live=campaigns().filter(c=>campState(c)==='live').sort((a,b)=>b.startTs-a.startTs),c=live[0];
   if(!c){showBanner(null,false);stopAnim(false);return;}
   const rt=cpRt[c.id]=cpRt[c.id]||{bHide:0,card:false,anim:0},now=Date.now();
@@ -11366,7 +11601,7 @@ function cpCustomerTick(){
   if(c.mode!=='banner'&&!rt.card){rt.card=true;showCard(c,true);}
   // 3) overlay animation: automatically repeats every few seconds until disabled/removed from Live panel
   if(c.anim&&c.anim!=='none'&&!animBusy&&document.visibilityState!=='hidden'){
-    if(!rt.anim||now-rt.anim>=10000){rt.anim=now;runAnim(c.anim,5000,false);}
+    if(!rt.anim||now-rt.anim>=8000){rt.anim=now;runAnim(c.anim,4500,false);}
   }
 }
 /* ---------- smart advisor (free, runs in the browser, uses only this cafe's own data) ---------- */
@@ -11459,9 +11694,10 @@ function renderAdvisor(){
 }
 function advCreate(i){const a=(window.__advActs||[])[i];if(a&&a.pre){const n=Date.now();cpNew(Object.assign({startTs:n,endTs:n+7*864e5},a.pre));}}
 function advHoliday(i){const h=(window.__holActs||[])[i];if(!h)return;const d0=new Date(h.date.getFullYear(),h.date.getMonth(),h.date.getDate());cpNew({title:h.title,msg:h.msg,anim:h.anim,theme:h.theme,startTs:Math.max(Date.now(),d0.getTime()-3*864e5),endTs:d0.getTime()+36*36e5});}
-Object.assign(window,{cpAttach,cpClearErr,cpNew,cpEditId,cpCancel,cpSave,cpDel,cpToggle,cpPreview,renderCampaignsAdmin,refreshAdvisor,advCreate,advHoliday,cpCustomerTick,__smart:{holidaysBetween,advAnalyze,advRecs,campState,inLent,gToEC,ecToG,easterOrthodox}});
-setInterval(cpCustomerTick,2500);setTimeout(cpCustomerTick,2000);
-setInterval(cpAttach,1500);cpAttach();
+Object.assign(window,{cpAttach,cpReceiveRemote,cpClearErr,cpNew,cpEditId,cpCancel,cpSave,cpDel,cpToggle,cpPreview,renderCampaignsAdmin,refreshAdvisor,advCreate,advHoliday,cpCustomerTick,__smart:{holidaysBetween,advAnalyze,advRecs,campState,inLent,gToEC,ecToG,easterOrthodox}});
+setInterval(cpCustomerTick,1500);setTimeout(cpCustomerTick,1500);
+setInterval(()=>cpAttach(false),1500);cpAttach(false);
+if(typeof authReadyPromise!=='undefined'&&authReadyPromise&&authReadyPromise.then){authReadyPromise.then(()=>cpAttach(true)).catch(()=>{});}
 
 })();
 </script>
@@ -12255,6 +12491,7 @@ img,video{max-width:100%}
         return;
       }
 
+      order._needsCloudSend = true;
       sharedState.orders.unshift(order);
       markLocalOrderMutation(order, false);
       sharedState.alerts.unshift({
