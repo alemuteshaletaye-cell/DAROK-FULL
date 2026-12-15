@@ -10908,15 +10908,34 @@ const NA=a=>Array.isArray(a)?a:(a&&typeof a==='object'?Object.values(a):[]);
 const fmt=n=>Math.round(Number(n)||0).toLocaleString('en-US');
 function campaigns(){const hs=(typeof sharedState!=='undefined'&&sharedState.houseSpecial)||{};return NA(hs.campaigns).filter(c=>c&&c.id);}
 function campState(c,now=Date.now()){if(!c.on)return 'off';if(now<c.startTs)return 'soon';if(now>c.endTs)return 'past';return 'live';}
-function saveCampaigns(list){
-  const hs=sharedState.houseSpecial=Object.assign({},typeof DEFAULT_HOUSE_SPECIAL!=='undefined'?DEFAULT_HOUSE_SPECIAL:{},sharedState.houseSpecial||{});
-  hs.campaigns=list;return Promise.resolve(saveSharedState());
+let cpErr='';
+function explainErr(e){
+  const t=String(e||'');
+  if(/permission|PERMISSION/i.test(t))return 'የ Firebase ደንቦች (Rules) ይህን መጻፍ ከልክለዋል — permission denied';
+  if(/validat/i.test(t))return 'የ Firebase ደንቦች የዳታውን ቅርጽ አልተቀበሉትም — validation';
+  if(/undefined/i.test(t))return 'ዳታው ውስጥ ባዶ (undefined) እሴት አለ';
+  if(/network|offline|disconnect|timeout|fetch/i.test(t))return 'ኢንተርኔት ተቋርጧል ወይም ደካማ ነው';
+  return t||'ያልታወቀ ስህተት';
+}
+async function saveCampaigns(list){
+  if(!window._serverSyncAvailable&&typeof isStaffUser==='function'&&!isStaffUser(typeof authUser!=='undefined'?authUser:null)){
+    cpErr='በባለቤቱ Gmail (teshaletayealemu@gmail.com) አልገቡም። ከላይ "በ Google ግባ" ን ተጠቅመው ይግቡ፣ ከዚያ እንደገና ያስቀምጡ።';return {ok:false,error:'not-owner'};
+  }
+  const base=typeof DEFAULT_HOUSE_SPECIAL!=='undefined'?DEFAULT_HOUSE_SPECIAL:{},prevHs=sharedState.houseSpecial,prev=campaigns();
+  const hs=sharedState.houseSpecial=Object.assign({},base,prevHs||{});hs.campaigns=list;
+  let r;try{r=await saveSharedState();}catch(e){r={ok:false,error:e&&e.message};}
+  if(r&&r.ok===false){ // never pretend it was saved
+    sharedState.houseSpecial=Object.assign({},base,prevHs||{});sharedState.houseSpecial.campaigns=prev;
+    cpErr=explainErr(r.error)+(r.error&&r.error!=='not-owner'?'\n(ቴክኒካዊ መልዕክት: '+String(r.error).slice(0,240)+')':'');
+  }else cpErr='';
+  return r||{ok:true};
 }
 const toInput=ts=>{const d=new Date(ts);return ymd(d)+'T'+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
 let cpEdit=null;
 function cpNew(pre){const n=Date.now();cpEdit=Object.assign({id:'cp_'+n.toString(36)+Math.random().toString(36).slice(2,5),title:'',msg:'',anim:'confetti',theme:'gold',mode:'both',startTs:n,endTs:n+3*864e5,on:true},pre||{});renderCampaignsAdmin(true);const el=$('live-campaigns');if(el&&el.scrollIntoView)el.scrollIntoView({behavior:'smooth',block:'start'});}
 function cpEditId(id){const c=campaigns().find(x=>x.id===id);if(c){cpEdit=Object.assign({},c);renderCampaignsAdmin(true);}}
 function cpCancel(){cpEdit=null;renderCampaignsAdmin(true);}
+function cpClearErr(){cpErr='';renderCampaignsAdmin(true);}
 async function cpSave(){
   if(!cpEdit)return;
   const g=i=>($(i)||{}).value,title=String(g('cp-title')||'').trim(),msg=String(g('cp-msg')||'').trim();
@@ -10926,11 +10945,12 @@ async function cpSave(){
   if(e<=s)return showToast('የመጨረሻ ቀን ከመጀመሪያ ቀን በኋላ መሆን አለበት');
   const c=Object.assign({},cpEdit,{title,msg,anim:g('cp-anim'),theme:g('cp-theme'),mode:g('cp-mode'),startTs:s,endTs:e,on:!!($('cp-on')||{}).checked,updatedAt:Date.now()});
   const list=campaigns().filter(x=>x.id!==c.id);list.unshift(c);
-  const r=await saveCampaigns(list);cpEdit=null;
-  showToast(r&&r.ok===false?'ዘመቻው አልተቀመጠም — ኢንተርኔት ያረጋግጡ':'ዘመቻው ተቀምጧል');renderCampaignsAdmin(true);
+  const r=await saveCampaigns(list);
+  if(r&&r.ok===false){showToast('ዘመቻው አልተቀመጠም — ምክንያቱን ከዘመቻዎች ክፍል ውስጥ ይመልከቱ');renderCampaignsAdmin(true);return;}
+  cpEdit=null;showToast('ዘመቻው ተቀምጧል');renderCampaignsAdmin(true);
 }
-async function cpDel(id){if(!confirm('ይህ ዘመቻ ይሰረዝ?'))return;await saveCampaigns(campaigns().filter(x=>x.id!==id));showToast('ዘመቻው ተሰርዟል');renderCampaignsAdmin(true);}
-async function cpToggle(id){await saveCampaigns(campaigns().map(x=>x.id===id?Object.assign({},x,{on:!x.on}):x));renderCampaignsAdmin(true);}
+async function cpDel(id){if(!confirm('ይህ ዘመቻ ይሰረዝ?'))return;const r=await saveCampaigns(campaigns().filter(x=>x.id!==id));showToast(r&&r.ok===false?'መሰረዝ አልተሳካም':'ዘመቻው ተሰርዟል');renderCampaignsAdmin(true);}
+async function cpToggle(id){const r=await saveCampaigns(campaigns().map(x=>x.id===id?Object.assign({},x,{on:!x.on}):x));if(r&&r.ok===false)showToast('አልተሳካም');renderCampaignsAdmin(true);}
 function cpPreview(id){const c=id?campaigns().find(x=>x.id===id):cpEdit;if(!c)return;showCard(c,true);runAnim(c.anim,7000);showBanner(c,true);}
 /* ---------- campaigns: admin UI (owner, live page) ---------- */
 const STATE_CH={live:['ንቁ','#059669'],soon:['የታቀደ','#d97706'],past:['አልፏል','#6b7280'],off:['ጠፍቷል','#9ca3af']};
@@ -10947,7 +10967,8 @@ function renderCampaignsAdmin(force){
     <div class="grid grid-cols-3 gap-2"><label class="block">አኒሜሽን${sel('cp-anim',ANIMS,cpEdit.anim)}</label><label class="block">ቀለም${sel('cp-theme',[['gold','ወርቃማ'],['flag','አረንጓዴ-ቢጫ-ቀይ'],['night','ሌሊት (ሰማያዊ)'],['rose','ሮዝ']],cpEdit.theme)}</label><label class="block">አቀራረብ${sel('cp-mode',[['both','ባነር + ካርድ'],['banner','ባነር ብቻ'],['card','ካርድ ብቻ']],cpEdit.mode)}</label></div>
     <label class="flex items-center gap-2 font-bold"><input id="cp-on" type="checkbox" ${cpEdit.on?'checked':''}> ዘመቻው ንቁ ይሁን</label>
     <div class="flex flex-wrap gap-2"><button onclick="cpSave()" class="brand-gradient text-white font-extrabold px-4 py-2.5 rounded-xl">አስቀምጥ</button><button onclick="cpPreview()" class="bg-[#f5ede0] font-extrabold px-4 py-2.5 rounded-xl">ቅድመ እይታ</button><button onclick="cpCancel()" class="font-extrabold px-4 py-2.5 rounded-xl">ተው</button></div></div>`:'';
-  const html=`<div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm"><div class="flex flex-wrap items-center justify-between gap-2 mb-3"><h3 class="text-sm font-extrabold text-emerald-950">የበዓል እና የልዩ ቅናሽ ዘመቻዎች (በደንበኛ ገጽ ላይ)</h3><button onclick="cpNew()" class="brand-gradient text-white text-xs font-extrabold px-3.5 py-2 rounded-xl">አዲስ ዘመቻ</button></div>
+  const errBox=cpErr?`<div class="rounded-2xl bg-red-50 ring-1 ring-red-200 p-3 mb-3 text-xs text-red-800"><b>ዘመቻው አልተቀመጠም</b><p class="mt-1 whitespace-pre-wrap select-all">${E(cpErr)}</p><button onclick="cpClearErr()" class="mt-2 bg-white rounded-lg px-2.5 py-1 font-bold">ዝጋ</button></div>`:'';
+  const html=`<div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm">${errBox}<div class="flex flex-wrap items-center justify-between gap-2 mb-3"><h3 class="text-sm font-extrabold text-emerald-950">የበዓል እና የልዩ ቅናሽ ዘመቻዎች (በደንበኛ ገጽ ላይ)</h3><button onclick="cpNew()" class="brand-gradient text-white text-xs font-extrabold px-3.5 py-2 rounded-xl">አዲስ ዘመቻ</button></div>
     <p class="text-[11px] text-gray-500 mb-2">ባነር፣ የሰላምታ ካርድ እና ከላይ የሚወርዱ አኒሜሽኖች በተያዘው ጊዜ ብቻ በደንበኛ ገጽ ላይ ይታያሉ፤ ጊዜው ሲያልፍ በራሱ ይጠፋሉ። ዋጋ አይቀየርም (ቅናሹን በመልዕክቱ ይግለጹ)።</p>
     <div class="space-y-2">${list.length?list.map(row).join(''):'<p class="text-xs text-gray-500">ገና ዘመቻ የለም። ከላይ "አዲስ ዘመቻ" ይጫኑ ወይም ከአማካሪው የበዓል ጥቆማ ይጠቀሙ።</p>'}</div>${form}</div>`;
   if(host._h!==html){host._h=html;host.innerHTML=html;}
@@ -11101,7 +11122,7 @@ function renderAdvisor(){
 }
 function advCreate(i){const a=(window.__advActs||[])[i];if(a&&a.pre){const n=Date.now();cpNew(Object.assign({startTs:n,endTs:n+7*864e5},a.pre));}}
 function advHoliday(i){const h=(window.__holActs||[])[i];if(!h)return;const d0=new Date(h.date.getFullYear(),h.date.getMonth(),h.date.getDate());cpNew({title:h.title,msg:h.msg,anim:h.anim,theme:h.theme,startTs:Math.max(Date.now(),d0.getTime()-3*864e5),endTs:d0.getTime()+36*36e5});}
-Object.assign(window,{cpNew,cpEditId,cpCancel,cpSave,cpDel,cpToggle,cpPreview,renderCampaignsAdmin,refreshAdvisor,advCreate,advHoliday,cpCustomerTick,__smart:{holidaysBetween,advAnalyze,advRecs,campState,inLent,gToEC,ecToG,easterOrthodox}});
+Object.assign(window,{cpClearErr,cpNew,cpEditId,cpCancel,cpSave,cpDel,cpToggle,cpPreview,renderCampaignsAdmin,refreshAdvisor,advCreate,advHoliday,cpCustomerTick,__smart:{holidaysBetween,advAnalyze,advRecs,campState,inLent,gToEC,ecToG,easterOrthodox}});
 setInterval(cpCustomerTick,20000);setTimeout(cpCustomerTick,2500);
 
 })();
