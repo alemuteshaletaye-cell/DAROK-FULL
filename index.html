@@ -10952,7 +10952,7 @@ async function saveCampaigns(list){
 }
 const toInput=ts=>{const d=new Date(ts);return ymd(d)+'T'+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
 let cpEdit=null;
-function cpNew(pre){const n=Date.now();cpEdit=Object.assign({id:'cp_'+n.toString(36)+Math.random().toString(36).slice(2,5),title:'',msg:'',anim:'confetti',theme:'gold',mode:'both',startTs:n,endTs:n+3*864e5,on:true},pre||{});renderCampaignsAdmin(true);const el=$('live-campaigns');if(el&&el.scrollIntoView)el.scrollIntoView({behavior:'smooth',block:'start'});}
+function cpNew(pre){const n=Date.now();cpEdit=Object.assign({id:'cp_'+n.toString(36)+Math.random().toString(36).slice(2,5),title:'',msg:'',anim:'confetti',theme:'gold',mode:'both',startTs:n,endTs:n+3*864e5,on:true,repeat:30},pre||{});renderCampaignsAdmin(true);const el=$('live-campaigns');if(el&&el.scrollIntoView)el.scrollIntoView({behavior:'smooth',block:'start'});}
 function cpEditId(id){const c=campaigns().find(x=>x.id===id);if(c){cpEdit=Object.assign({},c);renderCampaignsAdmin(true);}}
 function cpCancel(){cpEdit=null;renderCampaignsAdmin(true);}
 function cpClearErr(){cpErr='';renderCampaignsAdmin(true);}
@@ -10963,7 +10963,7 @@ async function cpSave(){
   if(!title)return showToast('እባክዎ የዘመቻ ርዕስ ይጻፉ');
   if(!(s>0)||!(e>0))return showToast('እባክዎ የመጀመሪያ እና የመጨረሻ ቀን ይምረጡ');
   if(e<=s)return showToast('የመጨረሻ ቀን ከመጀመሪያ ቀን በኋላ መሆን አለበት');
-  const c=Object.assign({},cpEdit,{title,msg,anim:g('cp-anim'),theme:g('cp-theme'),mode:g('cp-mode'),startTs:s,endTs:e,on:!!($('cp-on')||{}).checked,updatedAt:Date.now()});
+  const c=Object.assign({},cpEdit,{title,msg,anim:g('cp-anim'),theme:g('cp-theme'),mode:g('cp-mode'),repeat:Number(g('cp-repeat')||30),startTs:s,endTs:e,on:!!($('cp-on')||{}).checked,updatedAt:Date.now()});
   const list=campaigns().filter(x=>x.id!==c.id);list.unshift(c);
   const r=await saveCampaigns(list);
   if(r&&r.ok===false){showToast('ዘመቻው አልተቀመጠም — ምክንያቱን ከዘመቻዎች ክፍል ውስጥ ይመልከቱ');renderCampaignsAdmin(true);return;}
@@ -10984,6 +10984,7 @@ function renderCampaignsAdmin(force){
     <input id="cp-title" value="${E(cpEdit.title)}" placeholder="ርዕስ (ለምሳሌ፦ እንኳን ለገና አደረሳችሁ)" class="w-full rounded-xl px-3 py-2 font-bold bg-[#f5ede0]">
     <textarea id="cp-msg" rows="3" placeholder="መልዕክት (ለደንበኛ የሚታይ፤ ቅናሹን በቃላት ይጻፉ)" class="w-full rounded-xl px-3 py-2 font-bold bg-[#f5ede0]">${E(cpEdit.msg)}</textarea>
     <div class="grid grid-cols-2 gap-2"><label class="block">መጀመሪያ<input id="cp-start" type="datetime-local" value="${toInput(cpEdit.startTs)}" class="w-full rounded-xl px-2 py-2 font-bold bg-[#f5ede0]"></label><label class="block">መጨረሻ<input id="cp-end" type="datetime-local" value="${toInput(cpEdit.endTs)}" class="w-full rounded-xl px-2 py-2 font-bold bg-[#f5ede0]"></label></div>
+    <label class="block">አኒሜሽኑ ስንት ጊዜ ይደገም${sel('cp-repeat',[['15','በየ 15 ሰከንድ'],['30','በየ 30 ሰከንድ'],['60','በየ 1 ደቂቃ'],['120','በየ 2 ደቂቃ'],['0','አንድ ጊዜ ብቻ']],String(cpEdit.repeat===undefined?30:cpEdit.repeat))}</label>
     <div class="grid grid-cols-3 gap-2"><label class="block">አኒሜሽን${sel('cp-anim',ANIMS,cpEdit.anim)}</label><label class="block">ቀለም${sel('cp-theme',[['gold','ወርቃማ'],['flag','አረንጓዴ-ቢጫ-ቀይ'],['night','ሌሊት (ሰማያዊ)'],['rose','ሮዝ']],cpEdit.theme)}</label><label class="block">አቀራረብ${sel('cp-mode',[['both','ባነር + ካርድ'],['banner','ባነር ብቻ'],['card','ካርድ ብቻ']],cpEdit.mode)}</label></div>
     <label class="flex items-center gap-2 font-bold"><input id="cp-on" type="checkbox" ${cpEdit.on?'checked':''}> ዘመቻው ንቁ ይሁን</label>
     <div class="flex flex-wrap gap-2"><button onclick="cpSave()" class="brand-gradient text-white font-extrabold px-4 py-2.5 rounded-xl">አስቀምጥ</button><button onclick="cpPreview()" class="bg-[#f5ede0] font-extrabold px-4 py-2.5 rounded-xl">ቅድመ እይታ</button><button onclick="cpCancel()" class="font-extrabold px-4 py-2.5 rounded-xl">ተው</button></div></div>`:'';
@@ -10997,13 +10998,17 @@ function renderCampaignsAdmin(force){
 function themeGrad(t){const c=THEMES[t]||THEMES.gold;return `linear-gradient(90deg,${c[0]},${c[1]},${c[2]})`;}
 function dismissed(k){try{return sessionStorage.getItem(k)==='1';}catch(e){return false;}}
 function setDismissed(k){try{sessionStorage.setItem(k,'1');}catch(e){}}
+const cpRt={};
 function showBanner(c,force){
   let b=$('cp-banner');
   if(!c||(!force&&(dismissed('cp_b_'+c.id)||c.mode==='card'))){if(b){b.remove();document.body.style.paddingTop='';}return;}
+  if(b&&b.dataset.cid===c.id&&b.dataset.sig===(c.title+'|'+c.msg+'|'+c.theme))return; // already showing, do not rebuild every tick
   if(!b){b=document.createElement('div');b.id='cp-banner';document.body.appendChild(b);}
+  b.dataset.cid=c.id;b.dataset.sig=c.title+'|'+c.msg+'|'+c.theme;
   b.style.cssText='position:fixed;top:0;left:0;right:0;z-index:70;color:#fff;font-weight:800;font-size:13px;padding:calc(8px + env(safe-area-inset-top)) 44px 8px 14px;text-align:center;background:'+themeGrad(c.theme)+';box-shadow:0 6px 18px -8px rgba(0,0,0,.45);text-shadow:0 1px 2px rgba(0,0,0,.35)';
   b.innerHTML='<span>'+E(c.title)+(c.msg?' — '+E(c.msg):'')+'</span><button aria-label="ዝጋ" style="position:absolute;right:8px;top:calc(4px + env(safe-area-inset-top));width:32px;height:32px;border:0;background:rgba(255,255,255,.2);color:#fff;border-radius:50%;font-size:18px;line-height:1">&times;</button>';
-  b.querySelector('button').onclick=()=>{setDismissed('cp_b_'+c.id);b.remove();document.body.style.paddingTop='';};
+  b.querySelector('button').onclick=e=>{e.stopPropagation();(cpRt[c.id]=cpRt[c.id]||{}).bHide=Date.now()+60000;b.remove();document.body.style.paddingTop='';};
+  b.style.cursor='pointer';b.onclick=()=>showCard(c,true);
   document.body.style.paddingTop=b.offsetHeight+'px';
 }
 function showCard(c,force){
@@ -11012,13 +11017,13 @@ function showCard(c,force){
   const w=document.createElement('div');w.id='cp-card';w.style.cssText='position:fixed;inset:0;z-index:9996;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(20,12,8,.55);backdrop-filter:blur(2px)';
   w.innerHTML='<div style="max-width:420px;width:100%;border-radius:26px;overflow:hidden;background:#fffaf2;box-shadow:0 30px 70px -20px rgba(0,0,0,.6);text-align:center"><div style="height:10px;background:'+themeGrad(c.theme)+'"></div><div style="padding:26px 22px 22px"><h2 style="font-size:22px;font-weight:900;color:#211510;margin:0 0 10px">'+E(c.title)+'</h2><p style="font-size:15px;line-height:1.6;color:#4a3426;margin:0 0 18px">'+E(c.msg)+'</p><button id="cp-card-ok" style="border:0;border-radius:14px;padding:12px 26px;font-weight:900;font-size:14px;color:#fff;background:#211510">እሺ፣ አመሰግናለሁ</button><p style="font-size:11px;color:#8a7a6a;margin:12px 0 0">ዳሪክ ቡና</p></div></div>';
   document.body.appendChild(w);
-  const close=()=>{setDismissed('cp_c_'+c.id);w.remove();};w.onclick=e=>{if(e.target===w)close();};$('cp-card-ok').onclick=close;
+  const close=()=>{w.remove();};w.onclick=e=>{if(e.target===w)close();};$('cp-card-ok').onclick=close;
 }
 let animBusy=false;
 function runAnim(kind,ms){
   if(!kind||kind==='none'||animBusy)return;
   if(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
-  animBusy=true;
+  animBusy=true;window.__animCount=(window.__animCount||0)+1;
   const cv=document.createElement('canvas');cv.style.cssText='position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:9997';document.body.appendChild(cv);
   const dpr=Math.min(window.devicePixelRatio||1,2),W=cv.width=innerWidth*dpr,H=cv.height=innerHeight*dpr,ctx=cv.getContext&&cv.getContext('2d');
   if(!ctx){cv.remove();animBusy=false;return;}
@@ -11047,10 +11052,20 @@ function runAnim(kind,ms){
   requestAnimationFrame(frame);
 }
 function cpCustomerTick(){
-  if(typeof currentTab==='undefined'||currentTab!=='customer')return;
-  const live=campaigns().filter(c=>campState(c)==='live').sort((a,b)=>b.startTs-a.startTs);
-  const c=live[0];showBanner(c||null,false);
-  if(c){showCard(c,false);if(!dismissed('cp_a_'+c.id)){setDismissed('cp_a_'+c.id);runAnim(c.anim,8000);}}
+  if(typeof currentTab==='undefined'||currentTab!=='customer'){showBanner(null,false);return;}
+  const live=campaigns().filter(c=>campState(c)==='live').sort((a,b)=>b.startTs-a.startTs),c=live[0];
+  if(!c){showBanner(null,false);return;}
+  const rt=cpRt[c.id]=cpRt[c.id]||{bHide:0,card:false,anim:0},now=Date.now();
+  // 1) banner: always visible while the campaign is live (X hides it for 60 seconds only)
+  if(c.mode!=='card'&&now>=(rt.bHide||0))showBanner(c,true);else if(c.mode==='card'||now<(rt.bHide||0))showBanner(null,false);
+  // 2) greeting card: once per visit; tapping the banner opens it again
+  if(c.mode!=='banner'&&!rt.card){rt.card=true;showCard(c,true);}
+  // 3) overlay animation: plays again and again, every `repeat` seconds (0 = only once per visit)
+  const rep=c.repeat===undefined?30:Number(c.repeat);
+  if(c.anim&&c.anim!=='none'&&!animBusy&&document.visibilityState!=='hidden'){
+    const gap=Math.max(12,rep)*1000;
+    if(!rt.anim||(rep>0&&now-rt.anim>=gap)){rt.anim=now;runAnim(c.anim,8000);}
+  }
 }
 /* ---------- smart advisor (free, runs in the browser, uses only this cafe's own data) ---------- */
 let advAt=0,advBusy=false,advLast=null;
@@ -11143,7 +11158,7 @@ function renderAdvisor(){
 function advCreate(i){const a=(window.__advActs||[])[i];if(a&&a.pre){const n=Date.now();cpNew(Object.assign({startTs:n,endTs:n+7*864e5},a.pre));}}
 function advHoliday(i){const h=(window.__holActs||[])[i];if(!h)return;const d0=new Date(h.date.getFullYear(),h.date.getMonth(),h.date.getDate());cpNew({title:h.title,msg:h.msg,anim:h.anim,theme:h.theme,startTs:Math.max(Date.now(),d0.getTime()-3*864e5),endTs:d0.getTime()+36*36e5});}
 Object.assign(window,{cpAttach,cpClearErr,cpNew,cpEditId,cpCancel,cpSave,cpDel,cpToggle,cpPreview,renderCampaignsAdmin,refreshAdvisor,advCreate,advHoliday,cpCustomerTick,__smart:{holidaysBetween,advAnalyze,advRecs,campState,inLent,gToEC,ecToG,easterOrthodox}});
-setInterval(cpCustomerTick,20000);setTimeout(cpCustomerTick,2500);
+setInterval(cpCustomerTick,4000);setTimeout(cpCustomerTick,2500);
 setInterval(cpAttach,1500);cpAttach();
 
 })();
