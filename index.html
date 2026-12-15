@@ -3766,7 +3766,7 @@ async function claimIncoming(ref, key) {
   let claimed = null;
   try {
     const lr = window._lockedRole;
-    if (lr && lr !== 'cashier' && lr !== 'waiter') await new Promise(r => setTimeout(r, 900 + Math.random() * 500));
+    if (lr && lr !== 'cashier' && lr !== 'waiter') await new Promise(r => setTimeout(r, 350 + Math.random() * 250));
     const res = await ref.child(key).transaction(cur => { claimed = cur; return cur ? null : undefined; });
     if (res.committed && claimed) {
       await processIncoming(claimed);
@@ -3835,23 +3835,56 @@ function processIncoming(m) {
       markLocalOrderMutation(o, false);
     }
   } else if (m.type === 'delivery_confirm') {
+    const confirmedAt = Number(d.confirmedAt) || Date.now();
     const o = d.orderId ? S.orders.find(x => x && x.id === d.orderId) : null;
+    const confName = String(d.confirmedBy || (o && o.customerName) || 'ደንበኛ').trim().slice(0, 80);
     if (o) {
       o.deliveryStatus = 'delivered';
-      o.deliveredConfirmedAt = Number(d.confirmedAt) || Date.now();
-      o.deliveredConfirmedBy = String(d.confirmedBy || o.customerName || 'ደንበኛ').trim().slice(0, 80);
+      o.deliveredConfirmedAt = confirmedAt;
+      o.deliveredConfirmedBy = confName;
       o.hasDeliverySignature = !!d.hasSignature;
+      o.total = calculateOrderTotals(o).confirmedTotal;
       if (o.status !== 'paid') {
-        o.total = calculateOrderTotals(o).confirmedTotal;
         o.status = 'paid';
         o.paidAt = o.paidAt || nowTime();
-        o.paidTs = o.paidTs || Date.now();
-        o.paidBy = o.paidBy || 'ደንበኛ ፊርማ';
+        o.paidTs = o.paidTs || confirmedAt;
+        o.paidBy = o.paidBy || 'ዲሊቨሪ (ደንበኛ ፊርማ)';
+        if (!o.payMethod) o.payMethod = 'telebirr';
+        if (!o.payments) o.payments = { cash: 0, cbe: 0, telebirr: o.total, other: 0 };
         if (typeof invDeduct === 'function') invDeduct(o);
+      } else {
+        if (!o.paidBy) o.paidBy = 'ዲሊቨሪ (ደንበኛ ፊርማ)';
+        if (!o.payMethod) o.payMethod = 'telebirr';
+        if (!o.payments) o.payments = { cash: 0, cbe: 0, telebirr: o.total, other: 0 };
       }
       recordStaffPaidId(o.id);
       markLocalOrderMutation(o, true);
     }
+    if (d.orderId) {
+      const sigDay = typeof dayKey === 'function' ? dayKey(confirmedAt) : new Date(confirmedAt).toISOString().slice(0, 10);
+      const sigRec = {
+        orderId: d.orderId,
+        name: confName,
+        ts: confirmedAt,
+        total: o ? (Number(o.total) || calculateOrderTotals(o).confirmedTotal) : (Number(d.total) || 0),
+        phone: (o && o.phone) || d.phone || '',
+        address: (o && o.address) || d.address || '',
+        driver: (o && o.driver) || d.driver || '',
+        driverPlate: (o && o.driverPlate) || d.driverPlate || '',
+        hasSignature: !!d.hasSignature
+      };
+      try {
+        if (typeof finState === 'object' && finState) {
+          finState.deliverySignatures = finState.deliverySignatures || {};
+          finState.deliverySignatures[d.orderId] = sigRec;
+        }
+        if (db && typeof emailRole === 'function' && emailRole(authUser)) {
+          db.ref('finance/' + sigDay + '/deliverySignatures/' + d.orderId).set(sigRec).catch(() => {});
+        }
+        if (typeof audit === 'function') audit('delivery_signed', `${d.orderId} · ${confName}${sigRec.driverPlate ? ' · ' + sigRec.driverPlate : ''}`, 'ደንበኛ');
+      } catch (e) {}
+    }
+    try { _profitAt = 0; } catch (e) {}
   } else if (m.type === 'checkin') {
     return Promise.resolve({ ok: true });
   }
@@ -3910,6 +3943,10 @@ function publishMirrors() {
       instantDraw: o.instantDraw || null,
       lastCheckinFeedback: o.lastCheckinFeedback || null,
       waiterName: o.waiterName || o.createdBy || '',
+      seenKitchen: !!o.seenKitchen,
+      seenBarista: !!o.seenBarista,
+      paidTs: o.paidTs || 0,
+      paidAt: o.paidAt || '',
       deliveryStatus: o.deliveryStatus || null,
       paymentStatus: o.paymentStatus || null,
       driver: o.driver || '',
@@ -4063,12 +4100,14 @@ function startCustomerSync() {
     window.removeEventListener('online', refreshCustomerMirrors);
   });
 
-  // Lightweight 4s live safety check only when customer has an active delivery or an in-flight table order
+  // Lightweight safety check: only polls if an order is in-flight OR live listener has been quiet >6s
   const liveBeat = setInterval(() => {
     if (document.visibilityState === 'hidden' || !db || syncMode !== 'customer') return;
     const did = localStorage.getItem('darik_my_delivery');
     const hasInFlight = (sharedState.orders || []).some(o => o && (o._needsCloudSend || (!mirrorSeen.has(o.id) && o.status !== 'paid')));
     if (hasInFlight) customerFlush();
+    const quietMs = Date.now() - (window._lastMirrorPushAt || 0);
+    if (!hasInFlight && quietMs < 6000) return;
     if (did) {
       watchMyDelivery(false);
       db.ref('delivery_view/' + did).once('value')
@@ -4081,7 +4120,7 @@ function startCustomerSync() {
         .then(s => applyMirror(s.val(), o => o.table !== '🛵 Delivery' && String(o.table) === String(tbl), 'tbl_' + tbl))
         .catch(() => {});
     }
-  }, 4000);
+  }, 3500);
   syncOffs.push(() => clearInterval(liveBeat));
 }
 function wipeCustomerPhoneMemory(orderId) { // the table was closed: forget this device's phone number and group data
@@ -4180,7 +4219,7 @@ function watchMyTable(force) {
   watchedTable = t; tableRef = null;
   if (t === 'Takeaway' || !Number(t)) return;
   tableRef = db.ref('table_view/' + Number(t));
-  tableCb = snap => applyMirror(snap.val(), o => o.table !== '🛵 Delivery' && String(o.table) === String(t), 'tbl_' + t);
+  tableCb = snap => { window._lastMirrorPushAt = Date.now(); applyMirror(snap.val(), o => o.table !== '🛵 Delivery' && String(o.table) === String(t), 'tbl_' + t); };
   tableRef.on('value', tableCb, e => console.warn('table', e));
   syncOffs.push(() => { if (tableRef && tableCb) tableRef.off('value', tableCb); });
 }
@@ -4200,7 +4239,7 @@ function watchMyDelivery(force) {
   if (!force && id === watchedDel && delRef) return;
   if (delRef && delCb) delRef.off('value', delCb);
   watchedDel = id; delRef = db.ref('delivery_view/' + id);
-  delCb = snap => applyMirror(snap.val(), o => o.id === id, 'del_' + id);
+  delCb = snap => { window._lastMirrorPushAt = Date.now(); applyMirror(snap.val(), o => o.id === id, 'del_' + id); };
   delRef.on('value', delCb, e => console.warn('delivery', e));
   syncOffs.push(() => { if (delRef && delCb) delRef.off('value', delCb); });
 }
@@ -6091,6 +6130,9 @@ function markItemReady(orderId, itemUid, station) {
   if (!order) return;
   if (station === 'kitchen') order.seenKitchen = true;
   if (station === 'barista') order.seenBarista = true;
+  if (order.table === '🛵 Delivery' && (!order.deliveryStatus || order.deliveryStatus === 'new') && order.paymentStatus !== 'rejected') {
+    order.deliveryStatus = 'preparing';
+  }
 
   const item = order.items.find(i => i.uid === itemUid);
   if (item && !item.ready) {
@@ -6105,6 +6147,7 @@ function markItemReady(orderId, itemUid, station) {
     });
     markLocalOrderMutation(order, order.status === 'paid');
     saveSharedState();
+    publishMirrors();
   }
 }
 
@@ -6386,10 +6429,11 @@ function renderCashierView() {
   const totalRev = paidOrders.reduce((s, o) => s + Number(o.total || 0), 0);
   const qrRev = paidOrders.filter(o => o.source === 'QR Scan' || o.source === 'QR Takeaway').reduce((s, o) => s + Number(o.total || 0), 0);
   const walkinRev = paidOrders.filter(o => o.source === 'Walk-in POS' || o.source === 'Waiter POS').reduce((s, o) => s + Number(o.total || 0), 0);
+  const delivRev = paidOrders.filter(o => o.table === '🛵 Delivery').reduce((s, o) => s + Number(o.total || 0), 0);
   const activeOrders = orders24h.filter(o => o.status !== 'paid');
 
   document.getElementById('stat-revenue').textContent = `${totalRev} ETB`;
-  document.getElementById('stat-split-source').textContent = `QR: ${qrRev} ETB | POS: ${walkinRev} ETB`;
+  document.getElementById('stat-split-source').textContent = `QR: ${qrRev} | POS: ${walkinRev} | 🛵 ዲሊቨሪ: ${delivRev} ETB`;
   document.getElementById('stat-active-count').textContent = `${activeOrders.length} / 15`;
 
   const unseenTotal = alerts24h.filter(a => !a.seen).length;
@@ -7546,7 +7590,10 @@ function renderExtras() {
   if (currentTab === 'cashier' && typeof currentCashierSubTab !== 'undefined' && currentCashierSubTab === 'menu') {
     renderExtrasManager();
   }
-  archiveOldOrders();
+  if (isAnyStaff() && Date.now() - (window._lastArchiveRunAt || 0) > 60000) {
+    window._lastArchiveRunAt = Date.now();
+    archiveOldOrders();
+  }
   if (currentTab === 'customer') renderTracker();
   if (currentTab === 'cashier' && typeof currentCashierSubTab !== 'undefined') {
     if (currentCashierSubTab === 'reports') renderDashboard();
@@ -7954,14 +8001,32 @@ window.dkSubmitDeliveryConfirm = async function (orderId, prefix) {
           authUser = (cred && cred.user) || firebase.auth().currentUser || authUser;
         } catch (e) {}
       }
+      const localOrdSnap = (sharedState.orders || []).find(o => o && o.id === orderId) || {};
+      const snapTotal = localOrdSnap.items ? calculateOrderTotals(localOrdSnap).confirmedTotal : (Number(localOrdSnap.total) || 0);
       await db.ref('payment_proofs/' + orderId + '_sig').set({
         img: sigDataUrl,
         name: confirmedBy,
-        ts: confirmedAt
+        ts: confirmedAt,
+        orderId,
+        total: snapTotal,
+        phone: localOrdSnap.phone || '',
+        address: localOrdSnap.address || '',
+        driver: localOrdSnap.driver || '',
+        driverPlate: localOrdSnap.driverPlate || ''
       });
       await db.ref('incoming').push({
         type: 'delivery_confirm',
-        data: { orderId, confirmedBy, confirmedAt, hasSignature: true },
+        data: {
+          orderId,
+          confirmedBy,
+          confirmedAt,
+          hasSignature: true,
+          total: snapTotal,
+          phone: localOrdSnap.phone || '',
+          address: localOrdSnap.address || '',
+          driver: localOrdSnap.driver || '',
+          driverPlate: localOrdSnap.driverPlate || ''
+        },
         ts: confirmedAt
       });
     }
@@ -7985,8 +8050,15 @@ window.dkSubmitDeliveryConfirm = async function (orderId, prefix) {
 };
 function setPaymentStatus(id, st) {
   const o = sharedState.orders.find(x => x.id === id); if (!o) return;
-  o.paymentStatus = st; markLocalOrderMutation(o, o.status === 'paid'); saveSharedState();
-  showToast(st === 'verified' ? '✅ ክፍያ ተረጋግጧል፤ ትዕዛዙ ወደ ኪችን/ባሬስታ ተልኳል' : '❌ ክፍያ እንዳልደረሰ ተመዝግቧል');
+  o.paymentStatus = st;
+  // Keep Cashier, KDS, and Customer steps 100% aligned: once payment is verified, move immediately to 'preparing'
+  if (st === 'verified' && (!o.deliveryStatus || o.deliveryStatus === 'new')) {
+    o.deliveryStatus = 'preparing';
+  }
+  markLocalOrderMutation(o, o.status === 'paid');
+  saveSharedState();
+  publishMirrors();
+  showToast(st === 'verified' ? '✅ ክፍያ ተረጋግጧል፤ ዝግጅት ተጀምሯል (ደንበኛው ጋር በቀጥታ ተዘምኗል)' : '❌ ክፍያ እንዳልደረሰ ተመዝግቧል');
   if (st === 'verified' && typeof printConfirmedOrderPaper === 'function') {
     printConfirmedOrderPaper(o, 'delivery');
   }
@@ -8000,10 +8072,17 @@ function advanceDelivery(id, st) {
     o.status = 'paid';
     o.paidAt = o.paidAt || nowTime();
     o.paidTs = o.paidTs || Date.now();
+    o.paidBy = o.paidBy || (curEmp && curEmp.name) || 'ካሸር (ዲሊቨሪ)';
+    if (!o.payMethod) o.payMethod = 'telebirr';
+    if (!o.payments) o.payments = { cash: 0, cbe: 0, telebirr: o.total, other: 0 };
     if (typeof invDeduct === 'function') invDeduct(o);
+    try { _profitAt = 0; } catch (e) {}
   }
   markLocalOrderMutation(o, o.status === 'paid');
   saveSharedState();
+  publishMirrors();
+  if (typeof renderFin === 'function') renderFin();
+  if (currentTab === 'live' && typeof renderLive === 'function') renderLive();
 }
 
 window.addEventListener('DOMContentLoaded', () => {
@@ -8628,21 +8707,69 @@ function payFinalize() {
 /* finance */
 function todaysPaid() { const d = dayKey(); return sharedState.orders.filter(o => o && o.status === 'paid' && !o.voided && !o.mergedInto && dayKey(o.paidTs || o.createdTs) === d); }
 function money(n) { return Math.round(n).toLocaleString(); }
+function getTodayDeliverySignatures() {
+  const map = new Map();
+  const saved = (finState && finState.deliverySignatures) || {};
+  Object.entries(saved).forEach(([oid, rec]) => {
+    if (rec && (rec.orderId || oid)) map.set(rec.orderId || oid, { ...rec, orderId: rec.orderId || oid });
+  });
+  const d = dayKey();
+  (sharedState.orders || []).forEach(o => {
+    if (!o || o.table !== '🛵 Delivery') return;
+    if (!o.deliveredConfirmedAt && !o.hasDeliverySignature) return;
+    const refTs = Number(o.deliveredConfirmedAt || o.paidTs || o.createdTs || 0);
+    if (refTs && dayKey(refTs) !== d) return;
+    const prev = map.get(o.id) || {};
+    map.set(o.id, {
+      orderId: o.id,
+      name: o.deliveredConfirmedBy || prev.name || o.customerName || 'ደንበኛ',
+      ts: o.deliveredConfirmedAt || prev.ts || o.paidTs || o.createdTs || 0,
+      total: Number(o.total) || calculateOrderTotals(o).confirmedTotal || prev.total || 0,
+      phone: o.phone || prev.phone || '',
+      driver: o.driver || prev.driver || '',
+      driverPlate: o.driverPlate || prev.driverPlate || '',
+      hasSignature: !!(o.hasDeliverySignature || prev.hasSignature)
+    });
+  });
+  return Array.from(map.values()).sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0));
+}
+function expSrcLabel(src) {
+  return ({ cash: '💵 ጥሬ ገንዘብ', telebirr: '📱 ቴሌብር', bank: '🏦 ባንክ', credit: '📝 ዱቤ' })[src] || '💵 ጥሬ ገንዘብ';
+}
 function renderFin() {
   const el = document.getElementById('fin-card'); if (!el) return; const d = dayKey(), os = todaysPaid(), f = finState || {};
-  const M = { cash: 0, cbe: 0, telebirr: 0, other: 0, unknown: 0 }, E = {}; let tot = 0;
-  os.forEach(o => { const t = Number(o.total) || 0; tot += t; if (o.payments) PAYM.forEach(([k]) => M[k] += Number(o.payments[k]) || 0); else M.unknown += t; const n = o.paidBy || '—'; E[n] = E[n] || { c: 0, t: 0 }; E[n].c++; E[n].t += t; });
-  const ex = Object.entries(f.expenses || {}), exT = ex.reduce((a, [, e]) => a + (Number(e.amt) || 0), 0), vat = tot * 15 / 115, open = Number(f.open) || 0, expCash = open + M.cash - ex.reduce((a, [, e]) => a + (e.src === 'bank' ? 0 : (Number(e.amt) || 0)), 0), cl = f.close;
+  const M = { cash: 0, cbe: 0, telebirr: 0, other: 0, unknown: 0 }, E = {}; let tot = 0, delivTot = 0, delivCnt = 0;
+  os.forEach(o => {
+    const t = Number(o.total) || 0; tot += t;
+    if (o.table === '🛵 Delivery') { delivTot += t; delivCnt++; }
+    if (o.payments) PAYM.forEach(([k]) => M[k] += Number(o.payments[k]) || 0);
+    else if (o.table === '🛵 Delivery') M.telebirr += t;
+    else M.unknown += t;
+    const n = o.paidBy || (o.table === '🛵 Delivery' ? 'ዲሊቨሪ' : '—');
+    E[n] = E[n] || { c: 0, t: 0 }; E[n].c++; E[n].t += t;
+  });
+  const ex = Object.entries(f.expenses || {}), exT = ex.reduce((a, [, e]) => a + (Number(e.amt) || 0), 0), vat = tot * 15 / 115, open = Number(f.open) || 0;
+  const cashExp = ex.reduce((a, [, e]) => a + ((!e.src || e.src === 'cash') ? (Number(e.amt) || 0) : 0), 0);
+  const expCash = open + M.cash - cashExp, cl = f.close;
+  const sigs = getTodayDeliverySignatures();
   const _ae = document.activeElement; if (_ae && el.contains(_ae) && _ae.matches('input')) return;
   const _h = `<div class="flex items-center justify-between flex-wrap gap-2 mb-3"><h3 class="text-base font-extrabold text-emerald-950">📊 የዕለት ፋይናንስ — ${d}</h3><button onclick="finCsv()" class="text-xs font-bold bg-[#f5ede0] hover:bg-[#ebdecb] px-3 py-1.5 rounded-xl">⬇️ CSV</button></div>
-  <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">${[['ጠቅላላ ሽያጭ', money(tot)], ['ትዕዛዞች', os.length], ['አማካይ', os.length ? money(tot / os.length) : 0], ['ተ.እ.ታ (15% ያካተተ)', money(vat)]].map(([a, b]) => `<div class="bg-[#f5ede0] rounded-2xl p-2.5"><p class="text-[10px] text-emerald-700 font-bold">${a}</p><p class="text-lg font-black text-emerald-950">${b}</p></div>`).join('')}</div>
+  <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">${[['ጠቅላላ ሽያጭ', money(tot)], ['🛵 ዲሊቨሪ ሽያጭ', money(delivTot) + ' (' + delivCnt + ')'], ['ትዕዛዞች', os.length], ['አማካይ', os.length ? money(tot / os.length) : 0], ['ተ.እ.ታ (15%)', money(vat)]].map(([a, b]) => `<div class="bg-[#f5ede0] rounded-2xl p-2.5"><p class="text-[10px] text-emerald-700 font-bold">${a}</p><p class="text-base sm:text-lg font-black text-emerald-950">${b}</p></div>`).join('')}</div>
   <p class="text-xs font-extrabold text-emerald-900 mt-3 mb-1">በክፍያ ዓይነት</p><div class="flex flex-wrap gap-1.5 text-xs font-bold">${PAYM.map(([k, l]) => `<span class="bg-[#fdf4df] rounded-xl px-2.5 py-1">${l} ${money(M[k])}</span>`).join('')}${M.unknown ? `<span class="bg-[#f5ede0] rounded-xl px-2.5 py-1">ያልተመዘገበ ${money(M.unknown)}</span>` : ''}</div>
   <p class="text-xs font-extrabold text-emerald-900 mt-3 mb-1">በሰራተኛ</p><div class="text-xs space-y-0.5">${Object.entries(E).map(([n, v]) => `<p>👤 ${esc(n)} — ${v.c} ትዕዛዝ • ${money(v.t)} ETB</p>`).join('') || '<p class="text-gray-500">ገና የለም</p>'}</div>
-  <p class="text-xs font-extrabold text-emerald-900 mt-3 mb-1">ወጪዎች (ግዢ እና ሌሎች) — ${money(exT)} ETB</p><div class="text-xs space-y-0.5">${ex.map(([id, e]) => `<p>• ${esc(e.desc)} — ${money(e.amt)} <span class="text-gray-500">(${esc(e.by)})</span></p>`).join('')}</div>
+  <p class="text-xs font-extrabold text-emerald-900 mt-3 mb-1">✍️ የዛሬ የተፈረሙ የዲሊቨሪ ርክክቦች (${sigs.length})</p>
+  <div class="space-y-1.5 mb-2">${sigs.length ? sigs.map(s => `<div class="flex flex-wrap items-center justify-between gap-2 bg-[#f7efe3] rounded-xl px-3 py-2 text-xs">
+    <div class="min-w-0">
+      <p class="font-extrabold text-emerald-950">🛵 ${esc(s.orderId)} · ${money(s.total)} ETB · 👤 ${esc(s.name)}</p>
+      <p class="text-[11px] text-emerald-800">${s.driver ? 'ሹፌር: ' + esc(s.driver) : ''}${s.driverPlate ? ' (' + esc(s.driverPlate) + ')' : ''}${s.ts ? ' · 🕒 ' + new Date(s.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</p>
+    </div>
+    <button type="button" onclick="viewDeliverySignature('${esc(s.orderId)}')" class="bg-amber-200 hover:bg-amber-300 text-amber-950 font-extrabold px-2.5 py-1 rounded-lg shrink-0">✍️ ፊርማ ተመልከት</button>
+  </div>`).join('') : '<p class="text-xs text-gray-500">ዛሬ የተፈረመ ዲሊቨሪ ገና የለም</p>'}</div>
+  <p class="text-xs font-extrabold text-emerald-900 mt-3 mb-1">ወጪዎች (ግዢ እና ሌሎች) — ${money(exT)} ETB</p><div class="text-xs space-y-0.5">${ex.map(([id, e]) => `<p>• ${esc(e.desc)} — <b>${money(e.amt)}</b> <span class="text-emerald-700">${expSrcLabel(e.src)}</span> <span class="text-gray-500">(${esc(e.by)})</span></p>`).join('') || '<p class="text-gray-500">ገና የለም</p>'}</div>
   <p class="text-[11px] text-gray-500 mt-1">ግዢ እና ሌሎች ወጪዎች የሚመዘገቡት በ📦 ክምችት ገጽ ነው።</p>
   <div class="mt-3 bg-[#fdf4df] rounded-2xl p-3.5 text-xs space-y-1.5"><p class="font-extrabold text-amber-900">💵 የካሽ መሳቢያ</p>
   <p>መጀመሪያ የነበረ ካሽ: <input id="fin-open" type="number" value="${open || ''}" onchange="finSet('open',Number(this.value)||0)" class="w-24 rounded-lg px-2 py-1" ${cl ? 'disabled' : ''}> ብር</p>
-  <p>መኖር ያለበት ካሽ: <b>${money(expCash)}</b> (መጀመሪያ + ካሽ ሽያጭ − ከካሽ የተከፈለ ወጪ)</p>
+  <p>መኖር ያለበት ካሽ: <b>${money(expCash)}</b> (መጀመሪያ + ካሽ ሽያጭ − ከካሽ የተከፈለ ወጪ ${money(cashExp)})</p>
   ${cl ? `<p class="font-extrabold text-emerald-800">✅ ቀኑ ተዘግቷል — የተቆጠረ ${money(cl.counted)} • ልዩነት ${money(cl.variance)} ETB (${esc(cl.by)})</p>` : `<p>የተቆጠረ ካሽ: <input id="fin-counted" type="number" class="w-24 rounded-lg px-2 py-1"> ብር <button onclick="finClose(${Math.round(expCash)})" class="ml-1 bg-emerald-700 text-white font-extrabold px-3 py-1 rounded-lg">ቀን ዝጋ</button></p>`}</div>`;
   setHtml(el, _h);
 }
@@ -8687,7 +8814,7 @@ async function finClose(expected) {
   });
 }
 function finCsv() {
-  const rows = [['time', 'table', 'employee', 'total', 'cash', 'cbe', 'telebirr', 'other']].concat(todaysPaid().map(o => { const p = o.payments || {}; return [new Date(o.paidTs || o.createdTs || 0).toLocaleTimeString(), o.table, o.paidBy || '', o.total, p.cash || '', p.cbe || '', p.telebirr || '', p.other || '']; }));
+  const rows = [['time', 'order_id', 'table', 'employee', 'total', 'cash', 'cbe', 'telebirr', 'other', 'driver', 'plate', 'signed_by', 'signed_at']].concat(todaysPaid().map(o => { const p = o.payments || {}; return [new Date(o.paidTs || o.createdTs || 0).toLocaleTimeString(), o.id || '', o.table, o.paidBy || '', o.total, p.cash || '', p.cbe || '', p.telebirr || '', p.other || '', o.driver || '', o.driverPlate || '', o.deliveredConfirmedBy || '', o.deliveredConfirmedAt ? new Date(o.deliveredConfirmedAt).toLocaleTimeString() : '']; }));
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n')], { type: 'text/csv' })); a.download = 'Darik_' + dayKey() + '.csv'; a.click();
 }
 /* staff management (owner) */
@@ -8725,7 +8852,7 @@ async function staffDel(id) {
 setInterval(() => {
   if (window._serverSyncAvailable || !db || typeof isStaffUser !== 'function' || !isStaffUser(authUser)) return;
   if (!posWatching) { posWatching = true; db.ref('staff_pins').on('value', sn => { staffCache = sn.val() || {}; renderStaff(); }, () => { posWatching = false; }); }
-  if (posWatchDay !== dayKey()) { if (posWatchDay) db.ref('finance/' + posWatchDay).off(); posWatchDay = dayKey(); db.ref('finance/' + posWatchDay).on('value', sn => { finState = sn.val() || {}; renderFin(); }); }
+  if (posWatchDay !== dayKey()) { if (posWatchDay) db.ref('finance/' + posWatchDay).off(); posWatchDay = dayKey(); db.ref('finance/' + posWatchDay).on('value', sn => { finState = sn.val() || {}; renderFin(); if (currentTab === 'live' && typeof renderLive === 'function') renderLive(); if (currentTab === 'stock' && typeof renderStock === 'function') renderStock(); }); }
 }, 3000);
 setInterval(() => { if (document.getElementById('fin-card')) renderFin(); }, 20000);
 </script>
@@ -8733,7 +8860,7 @@ setInterval(() => { if (document.getElementById('fin-card')) renderFin(); }, 200
 /* ===== Waiter POS + stages + late alerts + tickets ===== */
 window.LATE_MIN = { kitchen: 30, barista: 15 };
 window.WARN_MIN = { kitchen: 20, barista: 8 };
-function startItem(oid, uid, st) { const o = sharedState.orders.find(x => x.id === oid); if (!o) return; if (st === 'kitchen') o.seenKitchen = true; else o.seenBarista = true; const it = o.items.find(i => i.uid === uid); if (it && !it.ready) { it.stage = 'prep'; it.prepTs = Date.now(); } markLocalOrderMutation(o, o.status === 'paid'); saveSharedState(); renderStationKDS(st); }
+function startItem(oid, uid, st) { const o = sharedState.orders.find(x => x.id === oid); if (!o) return; if (st === 'kitchen') o.seenKitchen = true; else o.seenBarista = true; if (o.table === '🛵 Delivery' && (!o.deliveryStatus || o.deliveryStatus === 'new') && o.paymentStatus !== 'rejected') o.deliveryStatus = 'preparing'; const it = o.items.find(i => i.uid === uid); if (it && !it.ready) { it.stage = 'prep'; it.prepTs = Date.now(); } markLocalOrderMutation(o, o.status === 'paid'); saveSharedState(); publishMirrors(); renderStationKDS(st); }
 const _mirW = markItemReady;
 markItemReady = function (oid, uid, st) { const o = sharedState.orders.find(x => x.id === oid), it = o && o.items.find(i => i.uid === uid); if (it && !it.ready) { it.stage = 'ready'; it.readyTs = Date.now(); } _mirW(oid, uid, st); };
 function printTicket(oid, station) {
@@ -8913,18 +9040,66 @@ const itemTs = (i, o) => { const p = String(i.uid || '').split('_')[1]; return /
 function lowStock() { return Object.entries(invItems).filter(([, v]) => (Number(v.qty) || 0) <= (Number(v.min) || 0)); }
 function renderLive() {
   const el = document.getElementById('live-body'); if (!el || !sharedState.orders) return; const now = Date.now(), lm = window.LATE_MIN, os = sharedState.orders, open = os.filter(o => o.status !== 'paid'), paid = todaysPaid();
-  const sales = paid.reduce((a, o) => a + (Number(o.total) || 0), 0); let late = [], pk = 0, pb = 0;
+  const sales = paid.reduce((a, o) => a + (Number(o.total) || 0), 0);
+  const delivPaid = paid.filter(o => o.table === '🛵 Delivery');
+  const delivSales = delivPaid.reduce((a, o) => a + (Number(o.total) || 0), 0);
+  const delivOpen = open.filter(o => o.table === '🛵 Delivery');
+  const delivInTransitAmt = delivOpen.filter(o => o.paymentStatus === 'verified').reduce((a, o) => a + (calculateOrderTotals(o).confirmedTotal || Number(o.total) || 0), 0);
+  const delivTodayAll = [
+    ...delivOpen,
+    ...delivPaid
+  ].sort((a, b) => (Number(b.paidTs || b.deliveredConfirmedAt || b.createdTs) || 0) - (Number(a.paidTs || a.deliveredConfirmedAt || a.createdTs) || 0));
+  const savedSigs = typeof getTodayDeliverySignatures === 'function' ? getTodayDeliverySignatures() : [];
+  const delivSeenIds = new Set(delivTodayAll.map(o => o.id));
+  const extraArchivedSigs = savedSigs.filter(s => !delivSeenIds.has(s.orderId));
+
+  let late = [], pk = 0, pb = 0;
   open.forEach(o => { const age = o.createdTs ? Math.floor((now - o.createdTs) / 60000) : 0; [['kitchen', 'food'], ['barista', 'drink']].forEach(([st, cat]) => { if (o.items.some(i => i.cat === cat && !i.ready)) { st === 'kitchen' ? pk++ : pb++; if (age >= lm[st]) late.push({ o, st, age }); } }); });
   const tiles = CAFE_TABLES.map(t => { const o = getActiveTableOrder(t.id); if (!o) return `<div class="rounded-xl bg-[#f5ede0] p-2 text-center"><p class="text-xs font-extrabold text-emerald-800">#${t.id}</p><p class="text-[10px] text-emerald-600">ነጻ</p></div>`; const age = o.createdTs ? Math.floor((now - o.createdTs) / 60000) : 0, lt = late.filter(l => l.o.id === o.id).map(l => l.st), isLate = lt.length > 0;
     return `<div class="rounded-xl ${isLate ? 'bg-red-50 ring-1 ring-red-300' : 'bg-[#fdf4df]'} p-2 text-center"><p class="text-xs font-extrabold">#${t.id}</p><p class="text-[10px] font-bold">${age} ደ. • ${money(calculateOrderTotals(o).confirmedTotal)}</p>${isLate ? `<p class="text-[11px] font-extrabold text-red-600">${lt.includes('kitchen') ? '🍳' : ''}${lt.includes('barista') ? '🍹' : ''} ዘገየ</p>` : ''}</div>`; }).join('');
   const emp = {}; const E = n => emp[n] = emp[n] || { sent: 0, sales: 0, cnt: 0, hrs: 0 };
-  os.filter(o => dayKey(o.createdTs) === dayKey() && o.createdBy).forEach(o => E(o.createdBy).sent++); paid.forEach(o => { const e = E(o.paidBy || '—'); e.sales += Number(o.total) || 0; e.cnt++; });
+  os.filter(o => dayKey(o.createdTs) === dayKey() && o.createdBy).forEach(o => E(o.createdBy).sent++); paid.forEach(o => { const e = E(o.paidBy || (o.table === '🛵 Delivery' ? 'ዲሊቨሪ' : '—')); e.sales += Number(o.total) || 0; e.cnt++; });
   os.forEach(o => (o.items || []).forEach(i => { if (i.servedBy && i.servedTs && dayKey(i.servedTs) === dayKey()) E(i.servedBy).served = (E(i.servedBy).served || 0) + 1; }));
   Object.values(shiftsToday).forEach(sh => { E(sh.name).hrs += ((sh.out || now) - sh.in) / 3600000; });
   const st = { food: [0, 0], drink: [0, 0] }; os.forEach(o => o.items.forEach(i => { if (i.readyTs) { const t0 = itemTs(i, o); if (dayKey(i.readyTs) === dayKey() && t0) { st[i.cat][0] += (i.readyTs - t0) / 60000; st[i.cat][1]++; } } }));
   const avg = c => st[c][1] ? Math.round(st[c][0] / st[c][1]) + ' ደ.' : '—'; const L = Object.values(loyaltyCache || {}), today = L.filter(v => v.lastOrderTs && dayKey(v.lastOrderTs) === dayKey()).length, top = [...L].sort((a, b) => (b.spent || 0) - (a.spent || 0)).slice(0, 5);
   const act = [...new Set(Object.values(shiftsToday).filter(x => !x.out).map(x => x.name))];
-  const _h = `<div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-10 gap-2">${kpi('ዛሬ ሽያጭ', money(sales))}${kpi('ክፍት ጠረጴዛ', open.filter(o => Number(o.table)).length)}${kpi('ኪችን ይጠብቃል', pk)}${kpi('ባሬስታ ይጠብቃል', pb)}${kpi('🍳 ምግብ ዘግይቷል', late.filter(l => l.st === 'kitchen').length, late.some(l => l.st === 'kitchen'))}${kpi('🍹 መጠጥ ዘግይቷል', late.filter(l => l.st === 'barista').length, late.some(l => l.st === 'barista'))}${kpi('ዝግጁ — ያልተወሰደ', readyList().filter(x => !x.i.collectedTs).length, readyList().some(x => !x.i.collectedTs && x.i.readyTs && Date.now() - x.i.readyTs > 300000))}${kpi('🚶 በመድረስ ላይ', readyList().filter(x => x.i.collectedTs).length)}${kpi('ዝቅተኛ ክምችት', lowStock().length, lowStock().length)}${kpi('🚫 ያለቁ ምርቶች', Object.keys(computeAvail().sold).length, Object.keys(computeAvail().sold).length)}</div>
+
+  const delivStepLbl = { new: '🆕 አዲስ', preparing: '👨‍🍳 እየተዘጋጀ', out: '🛵 በመንገድ', delivered: '✅ ተጠናቀቀ' };
+  const delivRowsHtml = [
+    ...delivTodayAll.map(o => {
+      const tot = Number(o.total) || calculateOrderTotals(o).confirmedTotal;
+      const signed = !!(o.deliveredConfirmedAt || o.hasDeliverySignature);
+      const tStr = o.deliveredConfirmedAt ? new Date(o.deliveredConfirmedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : (o.paidAt || o.createdAt || '');
+      return `<div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-2xl ${o.status === 'paid' ? 'bg-[#fbf6ee]' : 'bg-[#fdf4df] ring-1 ring-amber-300/60'} text-xs">
+        <div class="min-w-0 flex-1">
+          <p class="font-extrabold text-emerald-950">${esc(o.id)} · <span class="text-emerald-800">${money(tot)} ETB</span> · <span class="font-bold">${o.status === 'paid' ? '✅ ተከፍሏል' : (delivStepLbl[o.deliveryStatus || 'new'] || '🛵 በሂደት')}</span></p>
+          <p class="text-[11px] text-emerald-800 mt-0.5">${esc(o.customerName || 'ደንበኛ')}${o.driver ? ' · 🛵 ' + esc(o.driver) : ''}${o.driverPlate ? ' · 🚘 ' + esc(o.driverPlate) : ''}${signed ? ' · ✍️ በ ' + esc(o.deliveredConfirmedBy || o.customerName || 'ደንበኛ') + ' ተፈርሟል' : ''}${tStr ? ' · ' + esc(tStr) : ''}</p>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          ${signed ? `<button type="button" onclick="viewDeliverySignature('${esc(o.id)}')" class="bg-amber-200 hover:bg-amber-300 text-amber-950 font-extrabold px-2.5 py-1 rounded-lg">✍️ ፊርማ ተመልከት</button>` : ''}
+          ${o.hasProof ? `<button type="button" onclick="viewProof('${esc(o.id)}')" class="bg-white hover:bg-[#f5ede0] text-emerald-950 font-bold px-2 py-1 rounded-lg">🧾</button>` : ''}
+        </div>
+      </div>`;
+    }),
+    ...extraArchivedSigs.map(s => `<div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-2xl bg-[#fbf6ee] text-xs">
+      <div class="min-w-0 flex-1">
+        <p class="font-extrabold text-emerald-950">${esc(s.orderId)} · ${money(s.total)} ETB · ✅ ተፈርሞ ተረክቧል</p>
+        <p class="text-[11px] text-emerald-800">👤 ${esc(s.name)}${s.driver ? ' · 🛵 ' + esc(s.driver) : ''}${s.driverPlate ? ' · 🚘 ' + esc(s.driverPlate) : ''}${s.ts ? ' · ' + new Date(s.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</p>
+      </div>
+      <button type="button" onclick="viewDeliverySignature('${esc(s.orderId)}')" class="bg-amber-200 hover:bg-amber-300 text-amber-950 font-extrabold px-2.5 py-1 rounded-lg shrink-0">✍️ ፊርማ ተመልከት</button>
+    </div>`)
+  ].join('');
+
+  const delivLiveCard = card(
+    `🛵 የዛሬ ዲሊቨሪ ሽያጭ እና ፊርማዎች (የተከፈለ: ${money(delivSales)} ETB${delivInTransitAmt ? ' · በመንገድ: +' + money(delivInTransitAmt) + ' ETB' : ''} · ✍️ ${savedSigs.length} ፊርማ)`,
+    delivRowsHtml
+      ? `<div class="space-y-2 max-h-72 overflow-y-auto">${delivRowsHtml}</div>`
+      : '<p class="text-xs text-gray-500">ዛሬ የተመዘገበ የዲሊቨሪ ትዕዛዝ ገና የለም</p>'
+  );
+
+  const _h = `<div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">${kpi('ዛሬ ጠቅላላ ሽያጭ', money(sales))}${kpi('🛵 ዲሊቨሪ ሽያጭ', money(delivSales) + (delivPaid.length ? ' (' + delivPaid.length + ')' : ''))}${kpi('ክፍት ጠረጴዛ / ዲሊቨሪ', open.filter(o => Number(o.table)).length + ' / ' + delivOpen.length)}${kpi('ኪችን / ባሬስታ', pk + ' / ' + pb)}${kpi('ዝግጁ (ያልተወሰደ)', readyList().filter(x => !x.i.collectedTs).length, readyList().some(x => !x.i.collectedTs && x.i.readyTs && Date.now() - x.i.readyTs > 300000))}${kpi('ዝቅተኛ ክምችት', lowStock().length, lowStock().length)}</div>
+  ${delivLiveCard}
   ${card('🪑 ጠረጴዛዎች (በቀጥታ)', `<div class="grid grid-cols-5 sm:grid-cols-10 gap-1.5">${tiles}</div>`)}
   ${late.length ? card('⏰ የዘገዩ ትዕዛዞች', late.map(l => `<p class="text-xs text-red-700 font-bold">${l.st === 'kitchen' ? '🍳 ምግብ' : '🍹 መጠጥ'} • ${esc(typeof formatOrderLoc === 'function' ? formatOrderLoc(l.o.table) : (l.o.table === 'Takeaway' ? 'Takeaway' : 'ጠረጴዛ #' + l.o.table))} — ${l.age} ደቂቃ<br><span class="font-normal">${l.o.items.filter(i => i.cat === (l.st === 'kitchen' ? 'food' : 'drink') && !i.ready).map(i => i.qty + '× ' + esc(i.am)).join('፣ ')}</span></p>`).join('')) : ''}
   <div class="grid lg:grid-cols-2 gap-4">${card('👥 ሰራተኞች ዛሬ', `<p class="text-[11px] text-emerald-700 mb-1">በስራ ላይ: ${act.map(esc).join('፣ ') || '—'}</p><div class="text-xs space-y-1">${Object.entries(emp).map(([n, e]) => `<p>👤 <b>${esc(n)}</b> — ${e.sent} ትዕዛዝ ላከ • ${e.cnt} ዘጋ (${money(e.sales)} ETB) • 🚶 ${e.served || 0} አደረሰ • ⏱ ${e.hrs.toFixed(1)} ሰዓት</p>`).join('') || '<p class="text-gray-500">ገና የለም</p>'}</div><p class="text-[11px] mt-2 text-emerald-700">አማካይ የዝግጅት ጊዜ: 🍳 ${avg('food')} • 🍹 ${avg('drink')}</p>`)}
@@ -9556,11 +9731,11 @@ const fld = (id, label, extra) => `<label class="block text-[11px] font-bold tex
 let SO = null;
 function stockOp(type, id) {
   const v = invItems[id]; if (!v) return; const q = itQty(v); SO = { type, id }; const u = esc(v.unit);
-  const T = { buy: ['🛒 ግዢ መመዝገብ', 'ከሻጭ የገባ ዕቃ ወደ መጋዘን ይገባል፤ ያወጡት ብር በራስ-ሰር እንደ ወጪ ይመዘገባል።'], issue: ['➡️ ከመጋዘን ማውጣት', `መጋዘን ውስጥ ያለ: ${q.store.toFixed(1)} ${u}`], adj: ['✏️ ማስተካከያ (ብክነት/ቆጠራ)', 'ዕቃ ሲበላሽ፣ ሲጠፋ ወይም በቆጠራ ሲለያይ።'] }[type];
+  const T = { buy: ['🛒 ግዢ መመዝገብ', 'ወደ መጋዘን ይገባል፤ ወጪውም በራስ-ሰር ይመዘገባል።'], issue: ['➡️ ከመጋዘን ማውጣት', `መጋዘን ውስጥ ያለ: ${q.store.toFixed(1)} ${u}`], adj: ['✏️ ማስተካከያ (ብክነት/ቆጠራ)', 'ዕቃ ሲበላሽ፣ ሲጠፋ ወይም በቆጠራ ሲለያይ።'] }[type];
   document.getElementById('so-title').textContent = T[0] + ' — ' + v.name; document.getElementById('so-sub').textContent = T[1];
-  const inp = (i, ph, t) => `<input id="${i}" type="${t || 'number'}" step="any" placeholder="${ph}" class="w-full rounded-xl px-2.5 py-2 text-sm font-bold">`;
-  const sel = (i, o) => `<select id="${i}" class="w-full rounded-xl px-2.5 py-2 text-sm font-bold">${o.map(([a, b]) => `<option value="${a}">${b}</option>`).join('')}</select>`;
-  document.getElementById('so-body').innerHTML = type === 'buy' ? fld('', `ብዛት (${u})`, inp('so-qty', 'ለምሳሌ 10')) + fld('', 'ለሁሉም የከፈሉት ጠቅላላ ብር', inp('so-amt', 'ለምሳሌ 4500')) + fld('', 'ከየት ተከፈለ?', sel('so-src', [['cash', '💵 ከካሽ መሳቢያ'], ['bank', '🏦 ባንክ / ቴሌብር']])) + fld('', 'ሻጭ (አማራጭ)', inp('so-note', 'ስም', 'text'))
+  const inp = (i, ph, t) => `<input id="${i}" type="${t || 'number'}" ${!t || t === 'number' ? 'inputmode="decimal" step="any"' : ''} placeholder="${ph}" class="w-full rounded-xl px-3 py-2.5 text-sm font-bold">`;
+  const sel = (i, o) => `<select id="${i}" class="w-full rounded-xl px-3 py-2.5 text-sm font-bold">${o.map(([a, b]) => `<option value="${a}">${b}</option>`).join('')}</select>`;
+  document.getElementById('so-body').innerHTML = type === 'buy' ? fld('', `ብዛት (${u})`, inp('so-qty', 'ለምሳሌ 10')) + fld('', 'ጠቅላላ ብር (ETB)', inp('so-amt', 'ለምሳሌ 4500')) + fld('', 'የአከፋፈል ዘዴ', sel('so-src', [['cash', '💵 ጥሬ ገንዘብ'], ['telebirr', '📱 ቴሌብር'], ['bank', '🏦 ባንክ'], ['credit', '📝 ዱቤ']])) + fld('', 'ሻጭ / ማስታወሻ (አማራጭ)', inp('so-note', 'የሻጭ ስም', 'text'))
     : type === 'issue' ? fld('', `ብዛት (${u})`, inp('so-qty', 'ለምሳሌ 2')) + fld('', 'ወደ የት?', sel('so-to', [['kitchen', '🍳 ኪችን'], ['bar', '🍹 ባሬስታ']]))
     : fld('', 'ቦታ', sel('so-loc', [['store', '🏬 መጋዘን'], ['kitchen', '🍳 ኪችን'], ['bar', '🍹 ባሬስታ']])) + fld('', 'ዓይነት', sel('so-sign', [['-1', '− ቀንስ (ብክነት/ጉድለት)'], ['1', '+ ጨምር (ቆጠራ ሲበዛ)']])) + fld('', `ብዛት (${u})`, inp('so-qty', 'ብዛት')) + fld('', 'ምክንያት', inp('so-note', 'ለምሳሌ ተበላሽቷል', 'text'));
   document.getElementById('so-err').textContent = ''; document.getElementById('modal-stock-op').classList.remove('hidden');
@@ -9581,7 +9756,7 @@ function stockOpSubmit() {
     };
     if (type === 'buy') {
       const amt = Number(val('so-amt')); if (!(amt >= 0) || val('so-amt') === '') return err('የከፈሉትን ብር ያስገቡ');
-      const note = val('so-note') || '', src = val('so-src');
+      const note = val('so-note') || '', src = val('so-src') || 'cash';
       const expRec = { ts, desc: `ግዢ: ${v.name} ${q} ${v.unit}${note ? ' (' + note + ')' : ''}`, amt, by, kind: 'purchase', ing: id, src };
       if (window._serverSyncAvailable) {
         const x = norm({ ...v }); const t = Math.max(0, itTotal(x)), c0 = Number(x.cost) || 0;
@@ -9594,7 +9769,7 @@ function stockOpSubmit() {
         db.ref('inventory/items/' + id).transaction(x => { x = x || {}; norm(x); const t = Math.max(0, itTotal(x)), c0 = Number(x.cost) || 0; x.store += q; x.cost = (t + q) > 0 ? (t * c0 + amt) / (t + q) : c0; return x; });
         db.ref('finance/' + dayKey() + '/expenses').push(expRec);
       }
-      log('store', q, 'ግዢ ' + note); audit('stock_buy', `${v.name} ${q} ${v.unit} ${amt} ETB`);
+      log('store', q, 'ግዢ ' + note); audit('stock_buy', `${v.name} ${q} ${v.unit} ${amt} ETB (${src})`);
     } else if (type === 'issue') {
       if (q > q0.store) return err('መጋዘን ውስጥ ' + q0.store.toFixed(1) + ' ብቻ ነው ያለው');
       const to = val('so-to');
@@ -9614,28 +9789,35 @@ function stockOpSubmit() {
       log(loc, sg * q, note); audit('stock_adjust', `${v.name} ${sg * q} ${note}`);
     }
     document.getElementById('modal-stock-op').classList.add('hidden');
+    window._forceStock = true;
     if (currentTab === 'stock') renderStock();
     showToast('✅ ተመዝግቧል');
   });
 }
 function invAdd() {
-  const n = document.getElementById('iv-name').value.trim(), u = document.getElementById('iv-unit').value.trim();
+  const n = (document.getElementById('iv-name') || {}).value ? document.getElementById('iv-name').value.trim() : '';
+  const u = (document.getElementById('iv-unit') || {}).value ? document.getElementById('iv-unit').value.trim() : '';
   if (!n || !u) return showToast('⚠️ ስም እና መለኪያ ያስገቡ');
   requireEmployee(() => {
-    const rec = { name: n, unit: u, store: 0, kitchen: 0, bar: 0, min: Number(document.getElementById('iv-min').value) || 0, cost: 0 };
+    const rec = { name: n, unit: u, store: 0, kitchen: 0, bar: 0, min: Number((document.getElementById('iv-min') || {}).value) || 0, cost: 0 };
     if (window._serverSyncAvailable) {
       const id = 'ing_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
       invItems[id] = rec;
       serverAux('inventory', { action: 'add_item', id, data: rec });
-      if (currentTab === 'stock') renderStock();
     } else if (db) {
       db.ref('inventory/items').push(rec);
     }
     audit('stock_add', n);
+    window._stockAddOpen = false;
+    window._forceStock = true;
+    if (currentTab === 'stock') renderStock();
+    showToast(`✅ ${n} ተጨምሯል`);
   });
 }
 function exAdd() {
-  const d = document.getElementById('ex-desc2').value.trim(), a = Number(document.getElementById('ex-amt2').value), src = document.getElementById('ex-src2').value;
+  const d = ((document.getElementById('ex-desc2') || {}).value || '').trim();
+  const a = Number((document.getElementById('ex-amt2') || {}).value);
+  const src = (document.getElementById('ex-src2') || {}).value || window._exPaySrc || 'cash';
   if (!d || !(a > 0)) return showToast('⚠️ ወጪውን እና ብሩን ይሙሉ');
   requireEmployee(() => {
     const rec = { ts: Date.now(), desc: d, amt: a, by: curEmp.name, kind: 'other', src };
@@ -9643,14 +9825,20 @@ function exAdd() {
       finState.expenses = finState.expenses || {};
       finState.expenses['exp_' + rec.ts] = rec;
       serverAux('finance', { action: 'expense', key: dayKey(), data: rec });
-      if (currentTab === 'stock') renderStock();
     } else if (db) {
       db.ref('finance/' + dayKey() + '/expenses').push(rec);
     }
-    audit('expense', d + ' ' + a); document.getElementById('ex-desc2').value = ''; document.getElementById('ex-amt2').value = ''; showToast('✅ ወጪ ተመዝግቧል');
+    audit('expense', `${d} ${a} (${src})`);
+    const dEl = document.getElementById('ex-desc2'), aEl = document.getElementById('ex-amt2');
+    if (dEl) dEl.value = '';
+    if (aEl) aEl.value = '';
+    window._forceStock = true;
+    if (currentTab === 'stock') renderStock();
+    showToast('✅ ወጪ ተመዝግቧል');
   });
 }
 function invDeduct(o) {
+  if (typeof isInvAutoOn === 'function' && !isInvAutoOn()) return;
   if ((!db && !window._serverSyncAvailable) || o.invDone) return;
   const need = {}; (o.items || []).forEach(i => { const r = invRecipes[i.id]; if (!r) return; const loc = i.cat === 'drink' ? 'bar' : 'kitchen'; Object.entries(r).forEach(([k, q]) => { const key = k + '|' + loc; need[key] = (need[key] || 0) + q * i.qty; }); });
   const ks = Object.keys(need); if (!ks.length) return; o.invDone = true; markLocalOrderMutation(o, o.status === 'paid'); saveSharedState();
@@ -9666,15 +9854,20 @@ function invDeduct(o) {
     }
   });
 }
-window._stockTab = window._stockTab || 'items';
+window._stockTab = window._stockTab || 'buy';
 window._stockCat = window._stockCat || 'all';
 window._stockAddOpen = false;
+window._buyMode = window._buyMode || 'buy';
+window._qbPaySrc = window._qbPaySrc || 'cash';
+window._exPaySrc = window._exPaySrc || 'cash';
+window._qbSelectedIng = window._qbSelectedIng || '';
+window._qbNewOpen = false;
 window._rcSelected = '';
 window._rcQuery = '';
 window._rcDraft = null;
 
 function setStockTab(t) {
-  window._stockTab = ['items', 'buy', 'recipes', 'status'].includes(t) ? t : 'items';
+  window._stockTab = ['buy', 'items', 'recipes'].includes(t) ? t : 'buy';
   window._forceStock = true;
   renderStock();
 }
@@ -9691,17 +9884,84 @@ function toggleStockAddDrawer() {
   renderStock();
 }
 
+function setBuyMode(mode) {
+  window._buyMode = mode === 'expense' ? 'expense' : 'buy';
+  window._forceStock = true;
+  renderStock();
+}
+
+function setPayMethod(kind, src) {
+  if (kind === 'qb') {
+    window._qbPaySrc = src;
+    const h = document.getElementById('qb-src');
+    if (h) h.value = src;
+    document.querySelectorAll('[data-qb-pay]').forEach(btn => {
+      const on = btn.dataset.qbPay === src;
+      btn.className = 'flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs font-extrabold border-2 transition ' + (on ? 'bg-emerald-950 text-white border-emerald-950 shadow-sm' : 'bg-[#fbf6ee] text-emerald-950 border-transparent hover:bg-[#f2e7d5]');
+    });
+  } else {
+    window._exPaySrc = src;
+    const h = document.getElementById('ex-src2');
+    if (h) h.value = src;
+    document.querySelectorAll('[data-ex-pay]').forEach(btn => {
+      const on = btn.dataset.exPay === src;
+      btn.className = 'flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs font-extrabold border-2 transition ' + (on ? 'bg-emerald-950 text-white border-emerald-950 shadow-sm' : 'bg-[#fbf6ee] text-emerald-950 border-transparent hover:bg-[#f2e7d5]');
+    });
+  }
+}
+
+function updateQbUnitHint() {
+  const hint = document.getElementById('qb-unit-hint');
+  if (!hint) return;
+  const id = (document.getElementById('qb-ing') || {}).value;
+  const v = invItems[id];
+  const q = Number((document.getElementById('qb-qty') || {}).value);
+  const amt = Number((document.getElementById('qb-amt') || {}).value);
+  if (v && q > 0 && amt > 0) {
+    hint.textContent = `1 ${v.unit} ≈ ${money(amt / q)} ETB`;
+    hint.classList.remove('hidden');
+  } else {
+    hint.classList.add('hidden');
+  }
+}
+
+function quickBuyAddNewItem() {
+  const n = ((document.getElementById('qb-new-name') || {}).value || '').trim();
+  const u = ((document.getElementById('qb-new-unit') || {}).value || '').trim() || 'kg';
+  if (!n) return showToast('⚠️ የዕቃውን ስም ያስገቡ');
+  requireEmployee(() => {
+    const rec = { name: n, unit: u, store: 0, kitchen: 0, bar: 0, min: 3, cost: 0 };
+    if (window._serverSyncAvailable) {
+      const id = 'ing_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      invItems[id] = rec;
+      window._qbSelectedIng = id;
+      serverAux('inventory', { action: 'add_item', id, data: rec });
+    } else if (db) {
+      const ref = db.ref('inventory/items').push();
+      ref.set(rec);
+      invItems[ref.key] = rec;
+      window._qbSelectedIng = ref.key;
+    }
+    audit('stock_add', n);
+    window._qbNewOpen = false;
+    window._forceStock = true;
+    renderStock();
+    showToast(`✅ ${n} ተጨምሯል — አሁን ግዢውን ያስገቡ`);
+  });
+}
+
 function quickBuySubmit() {
   const id = (document.getElementById('qb-ing') || {}).value;
   const q = Number((document.getElementById('qb-qty') || {}).value);
   const amtRaw = (document.getElementById('qb-amt') || {}).value;
   const amt = Number(amtRaw);
-  const src = (document.getElementById('qb-src') || {}).value || 'cash';
+  const src = (document.getElementById('qb-src') || {}).value || window._qbPaySrc || 'cash';
   const note = ((document.getElementById('qb-note') || {}).value || '').trim();
   const v = invItems[id];
   if (!v) return showToast('⚠️ መጀመሪያ ዕቃ ይምረጡ');
   if (!(q > 0)) return showToast('⚠️ ትክክለኛ ብዛት ያስገቡ');
   if (amtRaw === '' || !(amt >= 0)) return showToast('⚠️ የከፈሉትን ብር ያስገቡ');
+  window._qbSelectedIng = id;
   const norm = x => { const qx = itQty(x || {}); x.store = qx.store; x.kitchen = qx.kitchen; x.bar = qx.bar; if ('qty' in x) x.qty = null; return x; };
   requireEmployee(() => {
     const by = curEmp.name, ts = Date.now();
@@ -9721,11 +9981,11 @@ function quickBuySubmit() {
       db.ref('inventory/log').push(logRec);
       db.ref('finance/' + dayKey() + '/expenses').push(expRec);
     }
-    audit('stock_buy', `${v.name} ${q} ${v.unit} ${amt} ETB`);
+    audit('stock_buy', `${v.name} ${q} ${v.unit} ${amt} ETB (${src})`);
     ['qb-qty', 'qb-amt', 'qb-note'].forEach(k => { const inp = document.getElementById(k); if (inp) inp.value = ''; });
     window._forceStock = true;
     renderStock();
-    showToast(`✅ ${v.name} (${q} ${v.unit}) ግዢ ተመዝግቧል`);
+    showToast(`✅ ${v.name} (${q} ${v.unit}) — ${expSrcLabel(src)} ተመዝግቧል`);
   });
 }
 
@@ -9801,207 +10061,242 @@ function stockFilter() {
     r.style.display = ok ? '' : 'none';
     if (ok) shown++;
   });
-  document.querySelectorAll('#stock-body [data-scat-group]').forEach(g => {
-    const any = [...g.querySelectorAll('[data-sname]')].some(r => r.style.display !== 'none');
-    g.style.display = any ? '' : 'none';
-  });
   const c = document.getElementById('stock-search-count');
-  if (c) c.textContent = (q || lowOnly) ? `${shown} / ${total} ዕቃ ይታያል` : '';
+  if (c) c.textContent = (q || lowOnly) ? `${shown} / ${total}` : '';
 }
 
 function renderStock() {
   const el = document.getElementById('stock-body'); if (!el) return;
   const ent = Object.entries(invItems || {});
   const low = lowStock();
-  const val = ent.reduce((a, [, v]) => a + itTotal(v) * (Number(v.cost) || 0), 0);
   const ex = Object.entries((finState || {}).expenses || {}).sort((a, b) => (Number(b[1].ts) || 0) - (Number(a[1].ts) || 0));
   const exT = ex.reduce((a, [, e]) => a + (Number(e.amt) || 0), 0);
-  const activeTab = window._stockTab || 'items';
+  const activeTab = ['buy', 'items', 'recipes'].includes(window._stockTab) ? window._stockTab : 'buy';
+  const autoOn = typeof isInvAutoOn === 'function' ? isInvAutoOn() : true;
 
   const ING_GROUPS = [
-    ['drinks', '☕ መጠጥ ግብዓት', ['ቡና', 'ሻይ ቅጠል', 'ስኳር', 'ወተት', 'ቸኮሌት', 'ካራሜል', 'ዝንጅብል', 'ሎሚ', 'ፍራፍሬ', 'ሙዝ']],
-    ['grains', '🍞 ዱቄትና እህል', ['ዱቄት', 'ጤፍ', 'አጃ', 'ሩዝ', 'ፓስታ', 'ዳቦ', 'እንጀራ', 'ባቄላ', 'ሽሮ']],
-    ['protein', '🥩 ስጋና እንቁላል', ['ስጋ', 'ዶሮ', 'እንቁላል', 'ቱና']],
+    ['drinks', '☕ መጠጥ', ['ቡና', 'ሻይ ቅጠል', 'ስኳር', 'ወተት', 'ቸኮሌት', 'ካራሜል', 'ዝንጅብል', 'ሎሚ', 'ፍራፍሬ', 'ሙዝ']],
+    ['grains', '🍞 እህል', ['ዱቄት', 'ጤፍ', 'አጃ', 'ሩዝ', 'ፓስታ', 'ዳቦ', 'እንጀራ', 'ባቄላ', 'ሽሮ']],
+    ['protein', '🥩 ስጋ', ['ስጋ', 'ዶሮ', 'እንቁላል', 'ቱና']],
     ['veg', '🥬 አትክልት', ['ሽንኩርት', 'ቲማቲም', 'ድንች', 'አትክልት']],
-    ['fats', '🧂 ዘይትና ቅቤ', ['ዘይት', 'ቅቤ', 'በርበሬ', 'ቺዝ', 'ማዮኔዝ']],
+    ['fats', '🧂 ቅቤ/ዘይት', ['ዘይት', 'ቅቤ', 'በርበሬ', 'ቺዝ', 'ማዮኔዝ']],
     ['packed', '🥤 የታሸጉ', ['አምቦ ውሃ', 'ውሃ 1L', 'ውሃ 0.5L', 'ለስላሳ መጠጥ', 'ብስኩት']]
   ];
-
   const getGroupKey = (name) => {
     const clean = String(name || '').trim();
     const hit = ING_GROUPS.find(([, , ns]) => ns.includes(clean));
     return hit ? hit[0] : 'other';
   };
 
+  const payMethods = [
+    ['cash', '💵 ጥሬ ገንዘብ'],
+    ['telebirr', '📱 ቴሌብር'],
+    ['bank', '🏦 ባንክ'],
+    ['credit', '📝 ዱቤ']
+  ];
+  const payGrid = (kind, activeSrc) => `
+    <input id="${kind === 'qb' ? 'qb-src' : 'ex-src2'}" type="hidden" value="${activeSrc}" />
+    <div class="grid grid-cols-2 gap-2">
+      ${payMethods.map(([code, lbl]) => {
+        const on = activeSrc === code;
+        return `<button type="button" data-${kind}-pay="${code}" onclick="setPayMethod('${kind}','${code}')" class="flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs font-extrabold border-2 transition ${on ? 'bg-emerald-950 text-white border-emerald-950 shadow-sm' : 'bg-[#fbf6ee] text-emerald-950 border-transparent hover:bg-[#f2e7d5]'}">${lbl}</button>`;
+      }).join('')}
+    </div>`;
+
   const tabBtn = (id, icon, label, badge) => {
     const on = activeTab === id;
-    return `<button type="button" onclick="setStockTab('${id}')" class="flex-1 min-w-[110px] px-3 py-2.5 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 whitespace-nowrap ${on ? 'bg-emerald-950 text-white shadow-sm' : 'text-emerald-900 hover:bg-[#f5ede0]'}"><span>${icon}</span><span>${label}</span>${badge ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-black ${on ? 'bg-amber-400 text-emerald-950' : 'bg-red-100 text-red-700'}">${badge}</span>` : ''}</button>`;
+    return `<button type="button" onclick="setStockTab('${id}')" class="flex-1 py-2.5 px-2 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1 ${on ? 'bg-emerald-950 text-white shadow-sm' : 'text-emerald-900 hover:bg-[#f5ede0]'}"><span>${icon}</span><span>${label}</span>${badge ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-black ${on ? 'bg-amber-400 text-emerald-950' : 'bg-red-100 text-red-700'}">${badge}</span>` : ''}</button>`;
   };
 
   let bodyHtml = '';
 
-  if (activeTab === 'items') {
+  if (activeTab === 'buy') {
+    const sortedForSelect = [...ent].sort((a, b) => String(a[1].name || '').localeCompare(String(b[1].name || '')));
+    const selIng = (window._qbSelectedIng && invItems[window._qbSelectedIng]) ? window._qbSelectedIng : (sortedForSelect[0] ? sortedForSelect[0][0] : '');
+    const buyMode = window._buyMode === 'expense' ? 'expense' : 'buy';
+    const byPay = { cash: 0, telebirr: 0, bank: 0, credit: 0 };
+    ex.forEach(([, e]) => {
+      const k = ['cash', 'telebirr', 'bank', 'credit'].includes(e.src) ? e.src : 'cash';
+      byPay[k] += Number(e.amt) || 0;
+    });
+    const paySummaryChips = payMethods.filter(([k]) => byPay[k] > 0).map(([k, lbl]) =>
+      `<span class="bg-[#fbf6ee] text-emerald-950 px-2 py-1 rounded-lg text-[10.5px] font-extrabold tabular-nums">${lbl.split(' ')[0]} ${money(byPay[k])}</span>`
+    ).join('');
+
+    bodyHtml = `
+      <div class="bg-white rounded-3xl p-4 shadow-sm space-y-3">
+        <div class="grid grid-cols-2 gap-1.5 bg-[#f5ede0] p-1 rounded-2xl">
+          <button type="button" onclick="setBuyMode('buy')" class="py-2 rounded-xl text-xs font-extrabold transition ${buyMode === 'buy' ? 'bg-white text-emerald-950 shadow-sm' : 'text-emerald-800'}">🛒 የዕቃ ግዢ</button>
+          <button type="button" onclick="setBuyMode('expense')" class="py-2 rounded-xl text-xs font-extrabold transition ${buyMode === 'expense' ? 'bg-white text-emerald-950 shadow-sm' : 'text-emerald-800'}">💸 ሌላ ወጪ</button>
+        </div>
+
+        ${buyMode === 'buy' ? `
+          <div class="space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-[11px] font-extrabold text-emerald-900">ዕቃ ይምረጡ</label>
+              <button type="button" onclick="window._qbNewOpen=!window._qbNewOpen;window._forceStock=true;renderStock()" class="text-[11px] font-extrabold text-amber-900 bg-[#fdf4df] px-2.5 py-1 rounded-lg">${window._qbNewOpen ? '✕ ዝጋ' : '➕ አዲስ ዕቃ'}</button>
+            </div>
+
+            ${window._qbNewOpen ? `
+              <div class="p-2.5 rounded-2xl bg-[#fdf4df] space-y-2">
+                <div class="grid grid-cols-3 gap-1.5">
+                  <input id="qb-new-name" placeholder="የዕቃ ስም" class="col-span-2 bg-white rounded-xl px-3 py-2 text-xs font-bold" />
+                  <input id="qb-new-unit" placeholder="kg/L/pcs" list="iv-unit-list" value="kg" class="bg-white rounded-xl px-2.5 py-2 text-xs font-bold" />
+                </div>
+                <button type="button" onclick="quickBuyAddNewItem()" class="w-full bg-emerald-900 text-white text-xs font-extrabold py-2 rounded-xl">✅ ዕቃ ጨምር</button>
+              </div>
+            ` : ''}
+
+            ${sortedForSelect.length ? `
+              <select id="qb-ing" onchange="window._qbSelectedIng=this.value;updateQbUnitHint()" class="w-full bg-[#f7efe3] rounded-xl px-3 py-3 text-sm font-extrabold text-emerald-950">
+                ${sortedForSelect.map(([id, v]) => `<option value="${id}" ${id === selIng ? 'selected' : ''}>${esc(v.name)} (${itTotal(v).toFixed(1)} ${esc(v.unit)})</option>`).join('')}
+              </select>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">ብዛት</label>
+                  <input id="qb-qty" type="number" inputmode="decimal" step="any" min="0" oninput="updateQbUnitHint()" placeholder="ለምሳሌ 10" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-sm font-extrabold" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">ጠቅላላ ብር (ETB)</label>
+                  <input id="qb-amt" type="number" inputmode="decimal" step="any" min="0" oninput="updateQbUnitHint()" placeholder="ለምሳሌ 4500" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-sm font-extrabold" />
+                </div>
+              </div>
+              <p id="qb-unit-hint" class="hidden text-[11px] font-extrabold text-emerald-800 bg-[#e9f6ef] rounded-lg px-2.5 py-1 text-center"></p>
+              <div>
+                <label class="block text-[11px] font-extrabold text-emerald-900 mb-1.5">የአከፋፈል ዘዴ</label>
+                ${payGrid('qb', window._qbPaySrc || 'cash')}
+              </div>
+              <input id="qb-note" type="text" placeholder="ሻጭ / ማስታወሻ (አማራጭ)" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs font-bold" />
+              <button type="button" onclick="quickBuySubmit()" class="w-full brand-gradient text-white font-extrabold text-sm py-3.5 rounded-2xl shadow">✅ ግዢ መዝግብ</button>
+            ` : '<p class="text-xs text-amber-900 font-bold text-center py-3">ከላይ «➕ አዲስ ዕቃ» በመንካት የመጀመሪያውን ዕቃ ይጨምሩ።</p>'}
+          </div>
+        ` : `
+          <div class="space-y-2.5">
+            <div>
+              <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">የወጪው ምክንያት</label>
+              <input id="ex-desc2" placeholder="ለምሳሌ መብራት፣ ኪራይ፣ ትራንስፖርት..." class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-sm font-bold" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">የብር መጠን (ETB)</label>
+              <input id="ex-amt2" type="number" inputmode="decimal" min="0" placeholder="ለምሳሌ 800" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-sm font-extrabold" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-extrabold text-emerald-900 mb-1.5">የአከፋፈል ዘዴ</label>
+              ${payGrid('ex', window._exPaySrc || 'cash')}
+            </div>
+            <button type="button" onclick="exAdd()" class="w-full bg-emerald-900 hover:bg-emerald-950 text-white font-extrabold text-sm py-3.5 rounded-2xl shadow">💾 ወጪ መዝግብ</button>
+          </div>
+        `}
+      </div>
+
+      <div class="bg-white rounded-3xl p-4 shadow-sm space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="text-xs sm:text-sm font-black text-emerald-950">🧾 የዛሬ ግዢ እና ወጪ (${ex.length})</h3>
+          <span class="text-xs font-black bg-[#fdf4df] text-amber-950 px-2.5 py-1 rounded-xl tabular-nums">${money(exT)} ETB</span>
+        </div>
+        ${paySummaryChips ? `<div class="flex flex-wrap gap-1.5">${paySummaryChips}</div>` : ''}
+        <div class="space-y-1.5 max-h-80 overflow-y-auto">
+          ${ex.map(([, e]) => `
+            <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#fbf6ee] text-xs">
+              <div class="min-w-0">
+                <p class="font-extrabold text-emerald-950 truncate">${e.kind === 'purchase' ? '🛒' : '💸'} ${esc(e.desc)}</p>
+                <p class="text-[10.5px] text-emerald-700">${typeof expSrcLabel === 'function' ? expSrcLabel(e.src) : '💵 ካሽ'} · ${esc(e.by || '—')}${e.ts ? ' · ' + new Date(e.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</p>
+              </div>
+              <b class="text-emerald-950 tabular-nums shrink-0">${money(e.amt)}</b>
+            </div>`).join('') || '<p class="text-xs text-gray-500 py-4 text-center">ዛሬ የተመዘገበ ግዢ ወይም ወጪ የለም</p>'}
+        </div>
+      </div>
+      <datalist id="iv-unit-list"><option value="kg"></option><option value="L"></option><option value="pcs"></option><option value="pack"></option><option value="bottle"></option></datalist>`;
+  } else if (activeTab === 'items') {
     const sortedEnt = [...ent].sort((a, b) => {
       const la = itTotal(a[1]) <= (Number(a[1].min) || 0) ? 0 : 1;
       const lb = itTotal(b[1]) <= (Number(b[1].min) || 0) ? 0 : 1;
       return la - lb || String(a[1].name || '').localeCompare(String(b[1].name || ''));
     });
-
     const catFilter = window._stockCat || 'all';
     const visibleEnt = catFilter === 'all' ? sortedEnt : sortedEnt.filter(([, v]) => getGroupKey(v.name) === catFilter);
+    const catTabs = [['all', 'ሁሉም'], ...ING_GROUPS.map(([k, lbl]) => [k, lbl]), ['other', '📦 ሌሎች']];
 
-    const dup = {}; ent.forEach(([, v]) => { const k = String(v.name || '').trim(); dup[k] = (dup[k] || 0) + 1; });
-    const dups = Object.entries(dup).filter(([, c]) => c > 1);
-
-    const itemCard = ([id, v]) => {
+    const itemRow = ([id, v]) => {
       const q = itQty(v), tot = itTotal(v), lo = tot <= (Number(v.min) || 0), u = esc(v.unit);
-      return `<div data-sname="${esc(String(v.name || '')).toLowerCase()}" data-low="${lo ? 1 : 0}" class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-2xl ${lo ? 'bg-red-50/90 ring-1 ring-red-200' : 'bg-[#fbf6ee]'}">
-        <div class="min-w-0 flex-1">
-          <div class="flex items-center gap-2">
-            <span>${lo ? '🔴' : '🟢'}</span>
+      return `<div data-sname="${esc(String(v.name || '')).toLowerCase()}" data-low="${lo ? 1 : 0}" class="p-3 rounded-2xl space-y-2 ${lo ? 'bg-red-50/90 ring-1 ring-red-200' : 'bg-[#fbf6ee]'}">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span class="text-xs">${lo ? '🔴' : '🟢'}</span>
             <b class="text-sm text-emerald-950 truncate">${esc(v.name)}</b>
-            <span class="text-xs font-black tabular-nums ${lo ? 'text-red-700' : 'text-emerald-900'}">${tot.toFixed(1)} ${u}</span>
-            ${lo ? '<span class="text-[10px] font-extrabold text-red-700 bg-red-100 px-1.5 py-0.5 rounded-md">ዝቅተኛ</span>' : ''}
           </div>
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-[11px] font-semibold text-emerald-800/85 tabular-nums">
-            <span>🏬 መጋዘን: <b>${q.store.toFixed(1)}</b></span>
-            <span>🍳 ኪችን: <b class="${q.kitchen < 0 ? 'text-red-600' : ''}">${q.kitchen.toFixed(1)}</b></span>
-            <span>🍹 ባሬስታ: <b class="${q.bar < 0 ? 'text-red-600' : ''}">${q.bar.toFixed(1)}</b></span>
-            <span class="text-emerald-700/70">· ዋጋ ≈ ${(Number(v.cost) || 0).toFixed(0)}/${u}</span>
-          </div>
+          <span class="text-xs font-black tabular-nums shrink-0 ${lo ? 'text-red-700' : 'text-emerald-900'}">${tot.toFixed(1)} ${u}</span>
         </div>
-        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-          <button type="button" onclick="stockOp('buy','${id}')" class="bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-extrabold px-3 py-1.5 rounded-xl">🛒 ግዢ</button>
-          <button type="button" onclick="stockOp('issue','${id}')" class="bg-[#fdf4df] hover:bg-[#f6e4bc] text-amber-950 text-xs font-extrabold px-3 py-1.5 rounded-xl">➡️ አውጣ</button>
-          <button type="button" onclick="stockOp('adj','${id}')" title="ማስተካከያ" class="bg-white hover:bg-[#f5ede0] text-emerald-950 shadow-xs text-xs font-bold px-2.5 py-1.5 rounded-xl">✏️</button>
-          <button type="button" onclick="invDel('${id}')" title="ሰርዝ" class="text-red-600 hover:bg-red-100 text-xs font-bold px-2 py-1.5 rounded-xl">🗑</button>
+        <div class="flex items-center justify-between text-[11px] font-semibold text-emerald-800/85 tabular-nums">
+          <span>🏬 ${q.store.toFixed(1)} · 🍳 ${q.kitchen.toFixed(1)} · 🍹 ${q.bar.toFixed(1)}</span>
+          <span class="text-emerald-700/75">≈${(Number(v.cost) || 0).toFixed(0)}/${u}</span>
+        </div>
+        <div class="grid grid-cols-4 gap-1.5 pt-0.5">
+          <button type="button" onclick="stockOp('buy','${id}')" class="bg-emerald-800 text-white text-[11px] font-extrabold py-2 rounded-xl">🛒 ግዢ</button>
+          <button type="button" onclick="stockOp('issue','${id}')" class="bg-[#fdf4df] text-amber-950 text-[11px] font-extrabold py-2 rounded-xl">➡️ አውጣ</button>
+          <button type="button" onclick="stockOp('adj','${id}')" class="bg-white text-emerald-950 text-[11px] font-extrabold py-2 rounded-xl">✏️ ቆጠራ</button>
+          <button type="button" onclick="invDel('${id}')" title="ሰርዝ" class="bg-white text-red-600 text-[11px] font-extrabold py-2 rounded-xl">🗑</button>
         </div>
       </div>`;
     };
 
-    const catTabs = [['all', 'ሁሉም'], ...ING_GROUPS.map(([k, lbl]) => [k, lbl]), ['other', '📦 ሌሎች']];
+    const recentLogs = Object.values(invLog || {}).sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0)).slice(0, 25);
+
     bodyHtml = `
-      <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm space-y-3.5">
-        <div class="flex flex-wrap items-center gap-2">
-          <input id="stock-search" type="search" value="${esc(window._stockQ || '')}" oninput="window._stockQ=this.value;stockFilter()" placeholder="🔍 ዕቃ ፈልግ (ለምሳሌ ቡና፣ ወተት፣ ዘይት)..." class="flex-1 min-w-[12rem] bg-[#f7efe3] rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-bold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-amber-500" />
-          <button type="button" onclick="window._stockLow=!window._stockLow;window._forceStock=true;renderStock()" class="px-3.5 py-2.5 rounded-xl text-xs font-extrabold whitespace-nowrap ${window._stockLow ? 'bg-red-600 text-white' : 'bg-[#f5ede0] text-emerald-950'}">⚠️ ዝቅተኛ (${low.length})</button>
-          <button type="button" onclick="toggleStockAddDrawer()" class="brand-gradient text-white px-3.5 py-2.5 rounded-xl text-xs font-extrabold whitespace-nowrap">${window._stockAddOpen ? '✕ ዝጋ' : '➕ አዲስ ዕቃ'}</button>
+      <div class="bg-white rounded-3xl p-4 shadow-sm space-y-3">
+        <div class="flex items-center gap-1.5">
+          <input id="stock-search" type="search" value="${esc(window._stockQ || '')}" oninput="window._stockQ=this.value;stockFilter()" placeholder="🔍 ዕቃ ፈልግ..." class="flex-1 min-w-0 bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs font-bold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-amber-500" />
+          <button type="button" onclick="window._stockLow=!window._stockLow;window._forceStock=true;renderStock()" class="px-2.5 py-2.5 rounded-xl text-xs font-extrabold whitespace-nowrap ${window._stockLow ? 'bg-red-600 text-white' : 'bg-[#f5ede0] text-emerald-950'}">⚠️ ${low.length}</button>
+          <button type="button" onclick="toggleStockAddDrawer()" class="brand-gradient text-white px-3 py-2.5 rounded-xl text-xs font-extrabold whitespace-nowrap">${window._stockAddOpen ? '✕' : '➕ አዲስ'}</button>
         </div>
 
         ${window._stockAddOpen ? `
-          <div class="p-3.5 rounded-2xl bg-[#fdf4df] space-y-2.5">
-            <p class="text-xs font-extrabold text-emerald-950">➕ አዲስ የክምችት ዕቃ ጨምር</p>
-            <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
-              <input id="iv-name" placeholder="የዕቃው ስም (ለምሳሌ ቡና)" class="bg-white rounded-xl px-3 py-2 text-xs font-bold" />
+          <div class="p-3 rounded-2xl bg-[#fdf4df] space-y-2">
+            <input id="iv-name" placeholder="የዕቃው ስም (ለምሳሌ ቡና)" class="w-full bg-white rounded-xl px-3 py-2 text-xs font-bold" />
+            <div class="grid grid-cols-2 gap-2">
               <input id="iv-unit" placeholder="መለኪያ (kg, L, pcs)" list="iv-unit-list" class="bg-white rounded-xl px-3 py-2 text-xs font-bold" />
-              <datalist id="iv-unit-list"><option value="kg"></option><option value="L"></option><option value="pcs"></option><option value="pack"></option><option value="bottle"></option></datalist>
-              <input id="iv-min" type="number" min="0" placeholder="ዝቅተኛ ማስጠንቀቂያ (ለምሳሌ 5)" class="bg-white rounded-xl px-3 py-2 text-xs font-bold" />
-              <button type="button" onclick="invAdd()" class="brand-gradient text-white text-xs font-extrabold py-2 px-4 rounded-xl">✅ ዕቃ ጨምር</button>
+              <input id="iv-min" type="number" inputmode="decimal" min="0" placeholder="ዝቅተኛ ገደብ (ለምሳሌ 5)" class="bg-white rounded-xl px-3 py-2 text-xs font-bold" />
             </div>
+            <button type="button" onclick="invAdd()" class="w-full brand-gradient text-white text-xs font-extrabold py-2.5 rounded-xl">✅ ዕቃ ጨምር</button>
           </div>
+          <datalist id="iv-unit-list"><option value="kg"></option><option value="L"></option><option value="pcs"></option><option value="pack"></option><option value="bottle"></option></datalist>
         ` : ''}
 
         <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-          ${catTabs.map(([k, lbl]) => `<button type="button" onclick="setStockCat('${k}')" class="px-3 py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap transition ${catFilter === k ? 'bg-emerald-900 text-white' : 'bg-[#f5ede0] text-emerald-900 hover:bg-[#eadcc8]'}">${lbl}</button>`).join('')}
+          ${catTabs.map(([k, lbl]) => `<button type="button" onclick="setStockCat('${k}')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap transition ${catFilter === k ? 'bg-emerald-900 text-white' : 'bg-[#f5ede0] text-emerald-900'}">${lbl}</button>`).join('')}
         </div>
 
-        ${dups.length ? `<p class="text-[11px] text-amber-900 bg-[#fdf4df] rounded-xl px-3 py-2">⚠️ ተደጋግመው የገቡ ስሞች: ${dups.map(([n, c]) => esc(n) + ' ×' + c).join('፣ ')} — አንዱን ብቻ ያስቀሩ (🗑)።</p>` : ''}
         <p id="stock-search-count" class="text-[11px] font-bold text-emerald-700"></p>
-
         <div class="space-y-2">
-          ${visibleEnt.length ? visibleEnt.map(itemCard).join('') : '<div class="text-center py-8 text-xs font-bold text-emerald-800/75">በዚህ ክፍል ውስጥ ዕቃ የለም — ከላይ «➕ አዲስ ዕቃ» ይጨምሩ ወይም «📊 ዝግጁነትና ታሪክ» ላይ የመነሻ ዕቃዎችን ይጫኑ።</div>'}
-        </div>
-      </div>`;
-  } else if (activeTab === 'buy') {
-    const sortedForSelect = [...ent].sort((a, b) => String(a[1].name || '').localeCompare(String(b[1].name || '')));
-    bodyHtml = `
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm space-y-3">
-          <div>
-            <h3 class="text-sm sm:text-base font-black text-emerald-950">🛒 ፈጣን የዕቃ ግዢ መዝግብ</h3>
-            <p class="text-[11px] text-emerald-700 font-semibold">የገዙት ዕቃ በቀጥታ መጋዘን ይጨመራል፤ ያወጡት ብርም እንደ ዛሬ ወጪ ይመዘገባል።</p>
-          </div>
-          ${sortedForSelect.length ? `
-            <div class="space-y-2.5">
-              <div>
-                <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">1. የገዙት ዕቃ ይምረጡ</label>
-                <select id="qb-ing" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs sm:text-sm font-bold text-emerald-950">
-                  ${sortedForSelect.map(([id, v]) => `<option value="${id}">${esc(v.name)} (መለኪያ: ${esc(v.unit)} · አሁን ያለው: ${itTotal(v).toFixed(1)})</option>`).join('')}
-                </select>
-              </div>
-              <div class="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">2. ብዛት</label>
-                  <input id="qb-qty" type="number" step="any" min="0" placeholder="ለምሳሌ 10" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs sm:text-sm font-bold" />
-                </div>
-                <div>
-                  <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">3. ጠቅላላ የተከፈለ (ETB)</label>
-                  <input id="qb-amt" type="number" step="any" min="0" placeholder="ለምሳሌ 4500" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs sm:text-sm font-bold" />
-                </div>
-              </div>
-              <div class="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">4. ከየት ተከፈለ?</label>
-                  <select id="qb-src" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs font-bold">
-                    <option value="cash">💵 ከካሽ መሳቢያ</option>
-                    <option value="bank">🏦 ባንክ / ቴሌብር</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">ሻጭ / ማስታወሻ (አማራጭ)</label>
-                  <input id="qb-note" type="text" placeholder="የሻጭ ስም" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs font-bold" />
-                </div>
-              </div>
-              <button type="button" onclick="quickBuySubmit()" class="w-full brand-gradient text-white font-extrabold text-sm py-3 rounded-xl shadow">✅ ግዢ መዝግብ</button>
-            </div>
-          ` : '<p class="text-xs text-amber-800 font-bold">መጀመሪያ «📦 ክምችት» ታብ ውስጥ ዕቃ ይጨምሩ።</p>'}
-        </div>
-
-        <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm space-y-3">
-          <div>
-            <h3 class="text-sm sm:text-base font-black text-emerald-950">💸 ሌላ ዕለታዊ ወጪ መዝግብ</h3>
-            <p class="text-[11px] text-emerald-700 font-semibold">ኪራይ፣ ደመወዝ፣ መብራት፣ ውሃ፣ ማጓጓዣ እና ሌሎች ወጪዎች።</p>
-          </div>
-          <div class="space-y-2.5">
-            <div>
-              <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">የወጪው ምክንያት</label>
-              <input id="ex-desc2" placeholder="ለምሳሌ የመብራት ክፍያ ወይም ትራንስፖርት" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs sm:text-sm font-bold" />
-            </div>
-            <div class="grid grid-cols-2 gap-2.5">
-              <div>
-                <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">የብር መጠን (ETB)</label>
-                <input id="ex-amt2" type="number" min="0" placeholder="ለምሳሌ 800" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs sm:text-sm font-bold" />
-              </div>
-              <div>
-                <label class="block text-[11px] font-extrabold text-emerald-900 mb-1">የክፍያ ምንጭ</label>
-                <select id="ex-src2" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs font-bold">
-                  <option value="cash">💵 ካሽ</option>
-                  <option value="bank">🏦 ባንክ / ቴሌብር</option>
-                </select>
-              </div>
-            </div>
-            <button type="button" onclick="exAdd()" class="w-full bg-emerald-900 hover:bg-emerald-950 text-white font-extrabold text-sm py-3 rounded-xl shadow">💾 ወጪ መዝግብ</button>
-          </div>
+          ${visibleEnt.length ? visibleEnt.map(itemRow).join('') : '<p class="text-center py-6 text-xs font-bold text-emerald-800/75">ዕቃ የለም — «➕ አዲስ» ይንኩ።</p>'}
         </div>
       </div>
 
-      <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm space-y-2.5">
-        <div class="flex items-center justify-between">
-          <h3 class="text-sm font-black text-emerald-950">🧾 የዛሬ ግዢዎች እና ወጪዎች</h3>
-          <span class="text-xs font-black bg-[#fdf4df] text-amber-950 px-3 py-1 rounded-xl tabular-nums">ጠቅላላ: ${money(exT)} ETB</span>
+      <details class="bg-white rounded-3xl p-4 shadow-sm">
+        <summary class="text-xs font-extrabold text-emerald-950 cursor-pointer list-none flex items-center justify-between">
+          <span>⚙️ ተጨማሪ (ናሙና ሙላ · ዝግጁነት · ታሪክ)</span>
+          <span class="text-gray-400">▾</span>
+        </summary>
+        <div class="pt-3 space-y-3">
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="invSampleFill()" class="flex-1 bg-emerald-900 text-white text-xs font-extrabold px-3 py-2.5 rounded-xl">📦 ናሙና ክምችት ሙላ</button>
+            ${typeof fillBackup === 'function' && fillBackup() ? '<button type="button" onclick="invSampleUndo()" class="bg-[#fdf4df] text-amber-950 text-xs font-extrabold px-3 py-2.5 rounded-xl">↩ መልስ</button>' : ''}
+          </div>
+          ${autoOn ? availCard() : '<p class="text-[11px] text-emerald-700 font-bold bg-[#fbf6ee] rounded-xl p-2.5">አውቶ ክምችት ጠፍቷል — ሁሉም ምርቶች ለትዕዛዝ ክፍት ናቸው።</p>'}
+          <div class="space-y-1.5 max-h-56 overflow-y-auto text-xs">
+            <p class="text-[11px] font-extrabold text-emerald-900">🕘 የቅርብ ጊዜ እንቅስቃሴ</p>
+            ${recentLogs.map(l => `
+              <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#fbf6ee]">
+                <div class="min-w-0">
+                  <p class="font-extrabold text-emerald-950 truncate">${esc((invItems[l.ing] || {}).name || l.ing)}</p>
+                  <p class="text-[10px] text-emerald-700">${esc(l.reason || '')} · ${esc(l.by || '—')}</p>
+                </div>
+                <b class="tabular-nums shrink-0 ${l.delta < 0 ? 'text-red-600' : 'text-emerald-700'}">${l.delta > 0 ? '+' : ''}${Number(l.delta).toFixed(1)}</b>
+              </div>`).join('') || '<p class="text-[11px] text-gray-500">እንቅስቃሴ የለም</p>'}
+          </div>
         </div>
-        <div class="space-y-1.5 max-h-72 overflow-y-auto">
-          ${ex.map(([, e]) => `
-            <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#fbf6ee] text-xs">
-              <div class="min-w-0">
-                <p class="font-extrabold text-emerald-950 truncate">${e.kind === 'purchase' ? '🛒' : '💸'} ${esc(e.desc)}</p>
-                <p class="text-[10.5px] text-emerald-700">${e.src === 'bank' ? '🏦 ባንክ/ቴሌብር' : '💵 ካሽ'} · 👤 ${esc(e.by || '—')}</p>
-              </div>
-              <b class="text-emerald-950 tabular-nums shrink-0">${money(e.amt)} ETB</b>
-            </div>`).join('') || '<p class="text-xs text-gray-500 py-3 text-center">ዛሬ የተመዘገበ ግዢ ወይም ወጪ የለም</p>'}
-        </div>
-      </div>`;
-  } else if (activeTab === 'recipes') {
+      </details>`;
+  } else {
     const rq = (window._rcQuery || '').trim().toLowerCase();
     const menuMatches = MENU_ITEMS.filter(m => !rq || (m.am + ' ' + m.en).toLowerCase().includes(rq));
     const sel = (window._rcSelected && MENU_ITEMS.some(m => m.id === window._rcSelected))
@@ -10013,108 +10308,81 @@ function renderStock() {
     const remainingIngs = ent.filter(([id]) => !activeIngIds.includes(id)).sort((a, b) => String(a[1].name || '').localeCompare(String(b[1].name || '')));
     const curMenu = getEffectiveMenuItems(true).find(x => x.id === sel);
     const cost = activeIngIds.reduce((a, k) => a + (Number(draft[k]) || 0) * ((invItems[k] || {}).cost || 0), 0);
-    const availMap = computeAvail().left || {};
-    const leftInfo = availMap[sel];
 
     bodyHtml = `
-      <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm space-y-4">
-        <div class="space-y-2.5">
-          <div>
-            <h3 class="text-sm sm:text-base font-black text-emerald-950">🍽️ የአንድ ምርት ፍጆታ ማስተካከያ</h3>
-            <p class="text-[11px] text-emerald-700 font-semibold">1 ምርት ሲሸጥ ምን ያህል ግብዓት እንደሚቀነስ እዚህ በቀላሉ ያዘጋጁ (ምግብ ከ🍳 ኪችን፣ መጠጥ ከ🍹 ባሬስታ ይቀነሳል)።</p>
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <input type="search" value="${esc(window._rcQuery || '')}" oninput="window._rcQuery=this.value;window._forceStock=true;renderStock()" placeholder="🔎 ምርት ፈልግ (ለምሳሌ ጨጨብሳ፣ ማኪያቶ)..." class="bg-[#f7efe3] rounded-xl px-3.5 py-2.5 text-xs font-bold" />
-            <select id="rc-item" onchange="rcSelectItem(this.value)" class="bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs sm:text-sm font-extrabold text-emerald-950">
-              ${(menuMatches.length ? menuMatches : MENU_ITEMS).map(m => {
-                const hasRec = invRecipes[m.id] && Object.keys(invRecipes[m.id]).length > 0;
-                return `<option value="${m.id}" ${m.id === sel ? 'selected' : ''}>${hasRec ? '✅ ' : '○ '}${esc(m.am)} (${esc(m.en)})</option>`;
-              }).join('')}
-            </select>
-          </div>
-
+      <div class="bg-white rounded-3xl p-4 shadow-sm space-y-3">
+        <div class="space-y-2">
+          <input type="search" value="${esc(window._rcQuery || '')}" oninput="window._rcQuery=this.value;window._forceStock=true;renderStock()" placeholder="🔎 ምርት ፈልግ (ጨጨብሳ፣ ማኪያቶ)..." class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-xs font-bold" />
+          <select id="rc-item" onchange="rcSelectItem(this.value)" class="w-full bg-[#f7efe3] rounded-xl px-3 py-2.5 text-sm font-extrabold text-emerald-950">
+            ${(menuMatches.length ? menuMatches : MENU_ITEMS).map(m => {
+              const hasRec = invRecipes[m.id] && Object.keys(invRecipes[m.id]).length > 0;
+              return `<option value="${m.id}" ${m.id === sel ? 'selected' : ''}>${hasRec ? '✅ ' : '○ '}${esc(m.am)}</option>`;
+            }).join('')}
+          </select>
           ${curMenu ? `
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
-              <div class="bg-[#fbf6ee] rounded-2xl p-2.5"><p class="text-[10px] font-bold text-emerald-700">የመሸጫ ዋጋ</p><b class="text-sm text-emerald-950 tabular-nums">${curMenu.price} ETB</b></div>
-              <div class="bg-[#fbf6ee] rounded-2xl p-2.5"><p class="text-[10px] font-bold text-emerald-700">የግብዓት ወጪ</p><b id="rc-live-cost" class="text-sm text-amber-800 tabular-nums">${cost.toFixed(1)} ETB</b></div>
-              <div class="bg-[#e9f6ef] rounded-2xl p-2.5"><p class="text-[10px] font-bold text-emerald-800">ግምታዊ ትርፍ</p><b id="rc-live-profit" class="text-sm text-emerald-900 tabular-nums">${(curMenu.price - cost).toFixed(1)} ETB</b></div>
-              <div class="bg-[#fdf4df] rounded-2xl p-2.5"><p class="text-[10px] font-bold text-amber-900">አሁን የሚዘጋጅ</p><b class="text-sm text-amber-950 tabular-nums">${leftInfo ? leftInfo.n + ' ጊዜ' : '—'}</b></div>
+            <div class="grid grid-cols-3 gap-1.5 text-center">
+              <div class="bg-[#fbf6ee] rounded-xl p-2"><p class="text-[10px] font-bold text-emerald-700">መሸጫ</p><b class="text-xs text-emerald-950 tabular-nums">${curMenu.price}</b></div>
+              <div class="bg-[#fbf6ee] rounded-xl p-2"><p class="text-[10px] font-bold text-emerald-700">ወጪ</p><b id="rc-live-cost" class="text-xs text-amber-800 tabular-nums">${cost.toFixed(1)}</b></div>
+              <div class="bg-[#e9f6ef] rounded-xl p-2"><p class="text-[10px] font-bold text-emerald-800">ትርፍ</p><b id="rc-live-profit" class="text-xs text-emerald-900 tabular-nums">${(curMenu.price - cost).toFixed(1)}</b></div>
             </div>
           ` : ''}
-          ${invEst[sel] ? '<p class="text-[11px] font-extrabold text-amber-900 bg-[#fdf4df] rounded-xl px-3 py-2">⚠️ ይህ የተገመተ መጠን ነው — ከሼፍ ጋር አረጋግጠው አስተካክለው 💾 ያስቀምጡ</p>' : ''}
         </div>
 
-        <div class="space-y-2">
-          <p class="text-xs font-extrabold text-emerald-950">ለ «${esc((curMenu || {}).am || sel)}» የሚውሉ ግብዓቶች (${activeIngIds.length})</p>
+        <div class="space-y-1.5">
           ${activeIngIds.length ? activeIngIds.map(ingId => {
             const v = invItems[ingId] || {};
             const qty = draft[ingId];
-            return `<div class="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-[#fbf6ee]">
-              <div class="min-w-0 flex-1">
-                <p class="text-xs sm:text-sm font-extrabold text-emerald-950 truncate">${esc(v.name)}</p>
-                <p class="text-[10.5px] text-emerald-700">1 ${esc(v.unit)} ≈ ${(Number(v.cost) || 0).toFixed(1)} ETB</p>
-              </div>
-              <div class="flex items-center gap-1.5 shrink-0">
-                <input data-ing="${ingId}" type="number" step="any" min="0" value="${qty}" oninput="rcUpdateDraftQty('${ingId}', this.value)" class="w-24 bg-white border border-[#e6cfa9] rounded-xl px-2.5 py-1.5 text-xs font-extrabold text-center tabular-nums" />
-                <span class="text-xs font-bold text-emerald-800 w-10">${esc(v.unit)}</span>
-                <button type="button" onclick="rcRemoveIngredient('${ingId}')" title="አስወግድ" class="w-8 h-8 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 font-black text-xs flex items-center justify-center">✕</button>
+            return `<div class="flex items-center justify-between gap-2 p-2 rounded-xl bg-[#fbf6ee]">
+              <span class="text-xs font-extrabold text-emerald-950 truncate flex-1">${esc(v.name)}</span>
+              <div class="flex items-center gap-1 shrink-0">
+                <input data-ing="${ingId}" type="number" inputmode="decimal" step="any" min="0" value="${qty}" oninput="rcUpdateDraftQty('${ingId}', this.value)" class="w-20 bg-white border border-[#e6cfa9] rounded-lg px-2 py-1.5 text-xs font-extrabold text-center tabular-nums" />
+                <span class="text-[11px] font-bold text-emerald-800 w-8">${esc(v.unit)}</span>
+                <button type="button" onclick="rcRemoveIngredient('${ingId}')" class="w-7 h-7 rounded-lg bg-red-50 text-red-700 font-black text-xs flex items-center justify-center">✕</button>
               </div>
             </div>`;
-          }).join('') : '<div class="p-4 rounded-2xl bg-[#fbf6ee] text-center text-xs font-bold text-emerald-800/80">ለዚህ ምርት ገና ግብዓት አልተመደበም — ከታች ግብዓት ይምረጡና «+ ጨምር» ይንኩ።</div>'}
+          }).join('') : '<p class="p-3 rounded-xl bg-[#fbf6ee] text-center text-xs font-bold text-emerald-800/80">ለዚህ ምርት ግብዓት አልገባም — ከታች ይጨምሩ።</p>'}
         </div>
 
         ${remainingIngs.length ? `
-          <div class="p-3.5 rounded-2xl bg-[#fdf4df] space-y-2">
-            <p class="text-xs font-extrabold text-emerald-950">➕ ሌላ ግብዓት ጨምር</p>
-            <div class="flex flex-wrap gap-2">
-              <select id="rc-add-ing" class="flex-1 min-w-[11rem] bg-white rounded-xl px-3 py-2 text-xs font-bold text-emerald-950">
-                ${remainingIngs.map(([id, v]) => `<option value="${id}">${esc(v.name)} (${esc(v.unit)})</option>`).join('')}
-              </select>
-              <input id="rc-add-qty" type="number" step="any" min="0" placeholder="መጠን (ለምሳሌ 0.15)" class="w-36 bg-white rounded-xl px-3 py-2 text-xs font-bold" />
-              <button type="button" onclick="rcAddIngredient()" class="bg-emerald-900 hover:bg-emerald-950 text-white text-xs font-extrabold px-4 py-2 rounded-xl whitespace-nowrap">+ ጨምር</button>
+          <div class="p-2.5 rounded-2xl bg-[#fdf4df] space-y-2">
+            <select id="rc-add-ing" class="w-full bg-white rounded-xl px-3 py-2 text-xs font-bold text-emerald-950">
+              ${remainingIngs.map(([id, v]) => `<option value="${id}">${esc(v.name)} (${esc(v.unit)})</option>`).join('')}
+            </select>
+            <div class="flex gap-2">
+              <input id="rc-add-qty" type="number" inputmode="decimal" step="any" min="0" placeholder="መጠን (ለምሳሌ 0.15)" class="flex-1 bg-white rounded-xl px-3 py-2 text-xs font-bold" />
+              <button type="button" onclick="rcAddIngredient()" class="bg-emerald-900 text-white text-xs font-extrabold px-4 py-2 rounded-xl whitespace-nowrap">+ ጨምር</button>
             </div>
           </div>
         ` : ''}
 
-        <div class="flex items-center justify-end pt-1">
-          <button type="button" onclick="rcSaveCurrent()" class="w-full sm:w-auto brand-gradient text-white text-sm font-extrabold px-6 py-3 rounded-xl shadow">💾 የምርቱን ፍጆታ አስቀምጥ</button>
-        </div>
-      </div>`;
-  } else {
-    bodyHtml = `
-      <div class="space-y-4">
-        ${availCard()}
-        ${sampleFillCard()}
-        <div class="bg-white rounded-3xl p-4 sm:p-5 shadow-sm space-y-2.5">
-          <h3 class="text-sm font-black text-emerald-950">🕘 የቅርብ ጊዜ የክምችት እንቅስቃሴ</h3>
-          <div class="space-y-1.5 max-h-72 overflow-y-auto text-xs">
-            ${Object.values(invLog || {}).sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0)).slice(0, 60).map(l => `
-              <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#fbf6ee]">
-                <div class="min-w-0">
-                  <p class="font-extrabold text-emerald-950 truncate">${esc((invItems[l.ing] || {}).name || l.ing)} ${l.loc ? `<span class="text-[10.5px] font-bold text-emerald-700">(${LOC[l.loc] || l.loc})</span>` : ''}</p>
-                  <p class="text-[10.5px] text-emerald-700">${esc(l.reason || '')} · ${esc(l.by || '—')} · ${new Date(l.ts).toLocaleString([], { hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' })}</p>
-                </div>
-                <b class="tabular-nums shrink-0 ${l.delta < 0 ? 'text-red-600' : 'text-emerald-700'}">${l.delta > 0 ? '+' : ''}${Number(l.delta).toFixed(1)}</b>
-              </div>`).join('') || '<p class="text-xs text-gray-500 py-3 text-center">ገና የተመዘገበ እንቅስቃሴ የለም</p>'}
-          </div>
-        </div>
+        <button type="button" onclick="rcSaveCurrent()" class="w-full brand-gradient text-white text-sm font-extrabold py-3 rounded-2xl shadow">💾 ፍጆታ አስቀምጥ</button>
       </div>`;
   }
 
   const _h = `
-    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-      ${kpi('📦 ጠቅላላ ዕቃዎች', ent.length)}
-      ${kpi('⚠️ ዝቅተኛ/ያለቀ', low.length, low.length)}
-      ${kpi('💰 የክምችት ዋጋ', money(val) + ' ETB')}
-      ${kpi('💸 የዛሬ ግዢና ወጪ', money(exT) + ' ETB')}
-    </div>
-    <div class="bg-white rounded-2xl p-1.5 shadow-sm flex overflow-x-auto no-scrollbar gap-1">
-      ${tabBtn('items', '📦', 'ክምችት', low.length ? String(low.length) : '')}
-      ${tabBtn('buy', '🛒', 'ግዢ እና ወጪ', '')}
-      ${tabBtn('recipes', '🍽️', 'የምግብ ፍጆታ', '')}
-      ${tabBtn('status', '📊', 'ዝግጁነትና ታሪክ', '')}
-    </div>
-    ${bodyHtml}`;
+    <div class="max-w-xl mx-auto space-y-3 pb-6">
+      <div class="bg-white rounded-2xl px-3.5 py-2.5 shadow-sm flex items-center justify-between gap-2 text-xs font-extrabold text-emerald-950">
+        <span>📦 ${ent.length} ዕቃ</span>
+        <span class="${low.length ? 'text-red-600' : 'text-emerald-700'}">⚠️ ${low.length} ዝቅተኛ</span>
+        <span class="tabular-nums text-amber-900">💸 ${money(exT)} ETB</span>
+      </div>
+
+      <div class="bg-white rounded-2xl px-3.5 py-2.5 shadow-sm flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <p class="text-xs font-black text-emerald-950">⚡ አውቶ መመዝገቢያ (ሁሉንም በአንድ)</p>
+          <p class="text-[11px] font-semibold ${autoOn ? 'text-emerald-700' : 'text-gray-500'} truncate">${autoOn ? 'በርቷል — ሽያጭ ክምችትን በራሱ ይቀንሳል' : 'ጠፍቷል — ሁሉም ምርቶች ለትዕዛዝ ክፍት ናቸው'}</p>
+        </div>
+        <button type="button" onclick="invMasterAutoToggle()" class="shrink-0 px-3.5 py-2 rounded-xl text-xs font-black transition shadow-xs ${autoOn ? 'bg-emerald-700 text-white' : 'bg-[#f5ede0] text-emerald-950'}">${autoOn ? '🟢 በርቷል' : '⚪ ጠፍቷል'}</button>
+      </div>
+
+      <div class="bg-white rounded-2xl p-1 shadow-sm flex gap-1">
+        ${tabBtn('buy', '🛒', 'ግዢ', '')}
+        ${tabBtn('items', '📦', 'ክምችት', low.length ? String(low.length) : '')}
+        ${tabBtn('recipes', '🍽️', 'ፍጆታ', '')}
+      </div>
+
+      ${bodyHtml}
+    </div>`;
 
   const ae = document.activeElement;
   if (window._forceStock || !(ae && el.contains(ae) && ae.matches('input,select'))) setHtml(el, _h);
@@ -10130,7 +10398,10 @@ const LOW_SERV = 5;
 const itemMid = i => i.id || (String(i.uid || '').startsWith('dl_') ? String(i.uid).split('_')[1] : null);
 const isSoldOutId = id => !!((sharedState.avail || {}).sold || {})[id];
 function computeAvail() {
-  const out = { sold: {}, few: {}, left: {} }; if (!Object.keys(invRecipes || {}).length) return out; const com = {};
+  const out = { sold: {}, few: {}, left: {} };
+  if (typeof isInvAutoOn === 'function' && !isInvAutoOn()) return out;
+  if (!Object.keys(invRecipes || {}).length) return out;
+  const com = {};
   (sharedState.orders || []).forEach(o => { (o.items || []).forEach(i => { if (i.invDone) return; const mid = itemMid(i), r = mid && invRecipes[mid]; if (!r) return; const loc = i.cat === 'drink' ? 'bar' : 'kitchen'; Object.entries(r).forEach(([k, q]) => { const key = k + '|' + loc; com[key] = (com[key] || 0) + q * (i.qty || 1); }); }); });
   MENU_ITEMS.forEach(m => { const r = invRecipes[m.id]; if (!r || !Object.keys(r).length) return; const loc = m.cat === 'drink' ? 'bar' : 'kitchen'; let n = Infinity, why = '';
     Object.entries(r).forEach(([k, q]) => { const v = invItems[k]; if (!v || !(q > 0)) return; const c = Math.floor((itQty(v)[loc] - (com[k + '|' + loc] || 0)) / q + 1e-9); if (c < n) { n = c; why = v.name; } });
@@ -10159,6 +10430,7 @@ function availCard() {
 }
 /* per-item deduction when the item is prepared (ready); remaining items at payment/delivery */
 function invDeductItems(o, pred) {
+  if (typeof isInvAutoOn === 'function' && !isInvAutoOn()) return;
   if ((!db && !window._serverSyncAvailable)) return; const need = {}, marked = []; (o.items || []).forEach(i => { if (i.invDone || !pred(i)) return; const mid = itemMid(i), r = mid && invRecipes[mid]; if (!r) return; marked.push(i); const loc = i.cat === 'drink' ? 'bar' : 'kitchen'; Object.entries(r).forEach(([k, q]) => { const key = k + '|' + loc; need[key] = (need[key] || 0) + q * (i.qty || 1); }); });
   const ks = Object.keys(need); if (!ks.length) return; marked.forEach(i => { i.invDone = true; }); markLocalOrderMutation(o, o.status === 'paid'); saveSharedState();
   ks.forEach(key => {
@@ -10217,8 +10489,25 @@ setInterval(() => {
 <script>
 /* ===== Ticket tracking (ready -> collected -> served) + customer/waiter gap fixes ===== */
 const STAGE_RANK = { new: 0, prep: 1, ready: 2 };
+const DELIV_RANK = { new: 0, preparing: 1, out: 2, delivered: 3 };
+const PAY_ST_RANK = { pending: 0, rejected: 1, verified: 2 };
 function mergeOrders(remote, local) {
   const R = normalizeArray(remote).map(o => ({ ...o, items: normalizeArray(o.items), pendingItems: normalizeArray(o.pendingItems), phones: normalizeArray(o.phones), presenceCheckins: normalizeArray(o.presenceCheckins) })), byId = new Map(R.map(o => [o.id, o])), out = [], now = Date.now();
+  const copyDelivMeta = (dst, src) => {
+    if ((DELIV_RANK[src.deliveryStatus] || 0) > (DELIV_RANK[dst.deliveryStatus] || 0)) dst.deliveryStatus = src.deliveryStatus;
+    if ((PAY_ST_RANK[src.paymentStatus] || 0) > (PAY_ST_RANK[dst.paymentStatus] || 0)) dst.paymentStatus = src.paymentStatus;
+    if (src.driver && !dst.driver) dst.driver = src.driver;
+    if (src.driverPhone && !dst.driverPhone) dst.driverPhone = src.driverPhone;
+    if (src.driverPlate && !dst.driverPlate) dst.driverPlate = src.driverPlate;
+    if (src.deliveredConfirmedAt && !dst.deliveredConfirmedAt) dst.deliveredConfirmedAt = src.deliveredConfirmedAt;
+    if (src.deliveredConfirmedBy && !dst.deliveredConfirmedBy) dst.deliveredConfirmedBy = src.deliveredConfirmedBy;
+    if (src.hasDeliverySignature) dst.hasDeliverySignature = true;
+    if (src.payments && !dst.payments) dst.payments = src.payments;
+    if (src.payMethod && !dst.payMethod) dst.payMethod = src.payMethod;
+    if (src.paidBy && !dst.paidBy) dst.paidBy = src.paidBy;
+    if (src.paidTs && !dst.paidTs) dst.paidTs = src.paidTs;
+    if (src.paidAt && !dst.paidAt) dst.paidAt = src.paidAt;
+  };
   (local || []).forEach(l => {
     if (!l || !l.id) return;
     const r = byId.get(l.id);
@@ -10232,18 +10521,16 @@ function mergeOrders(remote, local) {
     }
     byId.delete(l.id);
     if (l.status === 'paid' && r.status !== 'paid') {
-      if (r.deliveredConfirmedAt && !l.deliveredConfirmedAt) l.deliveredConfirmedAt = r.deliveredConfirmedAt;
-      if (r.deliveredConfirmedBy && !l.deliveredConfirmedBy) l.deliveredConfirmedBy = r.deliveredConfirmedBy;
-      if (r.hasDeliverySignature) l.hasDeliverySignature = true;
-      if (r.driverPlate && !l.driverPlate) l.driverPlate = r.driverPlate;
+      copyDelivMeta(l, r);
       out.push(l); return;
     }
     if (r.status === 'paid' && l.status !== 'paid') {
-      if (l.deliveredConfirmedAt && !r.deliveredConfirmedAt) r.deliveredConfirmedAt = l.deliveredConfirmedAt;
-      if (l.deliveredConfirmedBy && !r.deliveredConfirmedBy) r.deliveredConfirmedBy = l.deliveredConfirmedBy;
-      if (l.hasDeliverySignature) r.hasDeliverySignature = true;
-      if (l.driverPlate && !r.driverPlate) r.driverPlate = l.driverPlate;
+      copyDelivMeta(r, l);
       out.push(r); return;
+    }
+    if (l.status === 'paid' && r.status === 'paid') {
+      copyDelivMeta(l, r);
+      out.push(l); return;
     }
     if (isStaffPaidId(l.id) && l.status !== 'paid') { out.push({ ...r, ...l, status: 'paid', paidTs: l.paidTs || r.paidTs || now }); return; }
     const li = normalizeArray(l.items), have = new Set(li.map(i => i.uid));
@@ -10259,18 +10546,8 @@ function mergeOrders(remote, local) {
     const lp = normalizeArray(l.pendingItems).filter(x => x && !li.some(i => i.uid === x.uid)), hp = new Set(lp.map(i => i.uid)); r.pendingItems.forEach(ri => { if (!hp.has(ri.uid) && !li.some(i => i.uid === ri.uid)) lp.push(ri); });
     Object.keys(r).forEach(k => { if (!(k in l)) l[k] = r[k]; });
     if (r.waiterName && !l.waiterName) l.waiterName = r.waiterName;
-    if (r.paidBy && !l.paidBy) l.paidBy = r.paidBy;
-    if (r.paidTs && !l.paidTs) l.paidTs = r.paidTs;
-    if (r.paidAt && !l.paidAt) l.paidAt = r.paidAt;
-    if (r.payments && !l.payments) l.payments = r.payments;
-    if (r.payMethod && !l.payMethod) l.payMethod = r.payMethod;
     if (r.createdBy && (!l.createdBy || l.createdBy === '—')) l.createdBy = r.createdBy;
-    if (r.driver && !l.driver) l.driver = r.driver;
-    if (r.driverPhone && !l.driverPhone) l.driverPhone = r.driverPhone;
-    if (r.driverPlate && !l.driverPlate) l.driverPlate = r.driverPlate;
-    if (r.deliveredConfirmedAt && !l.deliveredConfirmedAt) l.deliveredConfirmedAt = r.deliveredConfirmedAt;
-    if (r.deliveredConfirmedBy && !l.deliveredConfirmedBy) l.deliveredConfirmedBy = r.deliveredConfirmedBy;
-    if (r.hasDeliverySignature) l.hasDeliverySignature = true;
+    copyDelivMeta(l, r);
     l.guestCount = Math.max(Number(l.guestCount) || 1, Number(r.guestCount) || 1);
     l.phones = getUniqueValidPhones([l.phone, ...normalizeArray(l.phones), r.phone, ...normalizeArray(r.phones)]);
     if (!l.phone && l.phones.length) l.phone = l.phones[0];
@@ -10551,7 +10828,7 @@ function renderHome() {
   const img = (sharedState.itemImages || {})[sp.itemId] || sp.img || DEFAULT_HOUSE_SPECIAL.img;
   setHtml(el, `<button onclick="openSpecialPopup(true)" class="w-full text-left flex items-center gap-3 bg-white rounded-2xl p-2.5 shadow-sm active:scale-[.99] transition"><img src="${img}" alt="" class="w-14 h-14 rounded-xl object-cover bg-[#f5ede0] shrink-0"><div class="flex-1 min-w-0"><p class="text-[10px] font-extrabold text-amber-700">⭐ የዛሬ ስፔሻል</p><p style="font-family:'Noto Serif Ethiopic',serif" class="font-black text-sm text-emerald-950 truncate">${esc(sp.am)}</p><p class="text-[11px] text-emerald-700 truncate">${esc(sp.descAm || sp.en || '')}</p></div><span class="dk-price shrink-0 tabular-nums">${esc(sp.price)} ETB</span></button>`);
 }
-const _ra4 = renderAllViews; renderAllViews = function () { _ra4(); renderHome(); syncCustomerBadges(); updateDkHeaderOffset(); };
+const _ra4 = renderAllViews; renderAllViews = function () { _ra4(); if (currentTab === 'customer') { renderHome(); syncCustomerBadges(); } };
 window.addEventListener('resize', updateDkHeaderOffset);
 initCartSheetGestures();
 syncCustomerBadges();
@@ -10594,38 +10871,63 @@ setInterval(() => { if (document.getElementById('phones-extra') && extraPhones.l
 refreshDrawHint(); renderPhoneInputs();
 </script>
 <script>
-/* ===== Strict stock mode: only items with a recipe AND stock can be ordered ===== */
+/* ===== Master Auto Inventory Switch (replaces multiple scattered toggles) ===== */
 let invSettings = {}, strictWatching = false;
+function isInvAutoOn() {
+  return !(invSettings && invSettings.autoMode === false);
+}
 const _ca = computeAvail;
 computeAvail = function () {
-  const a = _ca(); if (!invSettings || !invSettings.strict) return a;
+  if (!isInvAutoOn()) return { sold: {}, few: {}, left: {} };
+  const a = _ca();
+  if (!invSettings || !invSettings.strict) return a;
   MENU_ITEMS.forEach(m => { const r = invRecipes[m.id]; if (!r || !Object.keys(r).length) { a.sold[m.id] = 1; a.left[m.id] = { n: 0, why: 'አዘገጃጀት አልገባም', loc: m.cat === 'drink' ? 'bar' : 'kitchen' }; delete a.few[m.id]; } });
   return a;
 };
 function untrackedItems() { return MENU_ITEMS.filter(m => { const r = invRecipes[m.id]; return !r || !Object.keys(r).length; }); }
-function strictCard() {
-  const on = !!(invSettings && invSettings.strict), u = untrackedItems();
-  return card('🔒 ጥብቅ ሁነታ — ክምችት ሳይኖር ማዘዝ ይከለከል', `<p class="text-xs mb-2">አሁን: <b class="${on ? 'text-emerald-700' : 'text-red-600'}">${on ? '✅ በርቷል — አዘገጃጀት እና ክምችት ያላቸው ምርቶች ብቻ ይታዘዛሉ' : '⛔ ጠፍቷል — አዘገጃጀት ያልገባላቸው ምርቶች ያለ ክምችት ይታዘዛሉ'}</b></p>
-  <p class="text-[11px] text-gray-600 mb-2">አዘገጃጀት ያልገባላቸው ምርቶች: <b>${u.length}</b> ከ ${MENU_ITEMS.length}${u.length && u.length < 25 ? '<br>' + u.map(m => esc(m.am)).join('፣ ') : ''}</p>
-  <button onclick="invStrictToggle()" class="${on ? 'bg-[#f5ede0] text-emerald-950' : 'brand-gradient text-white'} text-xs font-extrabold px-4 py-2 rounded-xl">${on ? 'ጥብቅ ሁነታን አጥፋ' : '🔒 ጥብቅ ሁነታን አብራ'}</button>
-  <p class="text-[11px] text-amber-800 mt-2">⚠️ ከማብራትዎ በፊት ለሁሉም ምርት አዘገጃጀት እና ግዢ ያስገቡ፤ ያለዚያ ያልገቡት ምርቶች "ያለቀ" ይሆናሉ።</p>`);
-}
-const _ac = availCard; availCard = function () { return strictCard() + _ac(); };
-async function invStrictToggle() {
-  const on = !!(invSettings && invSettings.strict), u = untrackedItems().length;
-  if (!on && u && !(await dkConfirm(`አዘገጃጀት ያልገባላቸው ${u} ምርቶች ወዲያው "ያለቀ" ይሆናሉ። ይቀጥል?`))) return;
-  requireEmployee(() => {
-    invSettings.strict = !on;
-    if (window._serverSyncAvailable) serverAux('inventory', { action: 'set_settings', field: 'strict', data: !on });
-    else if (db) db.ref('inventory/settings/strict').set(!on);
-    audit('strict_mode', !on ? 'on' : 'off');
+function strictCard() { return ''; }
+async function invMasterAutoToggle() {
+  const next = !isInvAutoOn();
+  requireEmployee(async () => {
+    invSettings = invSettings || {};
+    invSettings.autoMode = next;
+    invSettings.strict = false;
+    if (window._serverSyncAvailable) {
+      serverAux('inventory', { action: 'set_settings', field: 'autoMode', data: next });
+      serverAux('inventory', { action: 'set_settings', field: 'strict', data: false });
+    } else if (db) {
+      db.ref('inventory/settings').update({ autoMode: next, strict: false }).catch(() => {});
+    }
+    if (next && !Object.keys(invRecipes || {}).length && typeof invSeedCore === 'function') {
+      try { await invSeedCore(invItems || {}, invRecipes || {}); } catch (e) {}
+    }
+    const av = next ? computeAvail() : { sold: {}, few: {}, left: {} };
+    window._avail = { sold: av.sold, few: av.few };
+    sharedState.avail = window._avail;
+    if (window._serverSyncAvailable) serverAux('avail', { action: 'set', data: window._avail });
+    else { try { delete pubCache.cfg; publishMirrors(); } catch (e) {} }
+    audit('auto_inventory_master', next ? 'on' : 'off');
+    window._forceStock = true;
     if (currentTab === 'stock') renderStock();
-    showToast(!on ? '🔒 ጥብቅ ሁነታ በርቷል' : 'ጥብቅ ሁነታ ጠፍቷል');
+    showToast(next ? '🟢 አውቶ መመዝገቢያ በርቷል — ሽያጭ ክምችትን በራሱ ይቀንሳል' : '⚪ አውቶ መመዝገቢያ ጠፍቷል — ሁሉም ምርቶች ክፍት ናቸው');
   });
 }
+async function invStrictToggle() { return invMasterAutoToggle(); }
 const _sc = submitCustomerOrder;
-submitCustomerOrder = function () { const bad = Object.keys(cart).filter(id => cart[id] > 0 && isSoldOutId(id)); if (bad.length) { showToast('🚫 አልቀዋል: ' + bad.map(id => (MENU_ITEMS.find(m => m.id === id) || {}).am).join('፣ ') + ' — ከጋሪው ያስወግዱ'); return; } return _sc.apply(this, arguments); };
-setInterval(() => { if (!strictWatching && !window._serverSyncAvailable && db && typeof isStaffUser === 'function' && isStaffUser(authUser)) { strictWatching = true; db.ref('inventory/settings').on('value', sn => { invSettings = sn.val() || {}; if (currentTab === 'stock') renderStock(); }, () => { strictWatching = false; }); } }, 3000);
+submitCustomerOrder = function () { if (isInvAutoOn()) { const bad = Object.keys(cart).filter(id => cart[id] > 0 && isSoldOutId(id)); if (bad.length) { showToast('🚫 አልቀዋል: ' + bad.map(id => (MENU_ITEMS.find(m => m.id === id) || {}).am).join('፣ ') + ' — ከጋሪው ያስወግዱ'); return; } } return _sc.apply(this, arguments); };
+setInterval(() => {
+  if (!strictWatching && !window._serverSyncAvailable && db && typeof isStaffUser === 'function' && isStaffUser(authUser)) {
+    strictWatching = true;
+    db.ref('inventory/settings').on('value', sn => {
+      invSettings = sn.val() || {};
+      if (!isInvAutoOn()) {
+        window._avail = { sold: {}, few: {} };
+        sharedState.avail = window._avail;
+      }
+      if (currentTab === 'stock') { window._forceStock = true; renderStock(); }
+    }, () => { strictWatching = false; });
+  }
+}, 3000);
 </script>
 <script>
 /* ===== Starter set: ingredients + ESTIMATED recipes (owner must verify) ===== */
@@ -10642,13 +10944,7 @@ Object.assign(SR, { b1: 'ዱቄት:.12,ቅቤ:.03,በርበሬ:.01', b2: 'ዱቄ
   h1: 'ወተት:.25', h2: 'ቡና:.018,ወተት:.06,ስኳር:.008', h3: 'ቡና:.018,ስኳር:.008', h4: 'ቡና:.018,ወተት:.2,ስኳር:.008', h5: 'ቡና:.018,ወተት:.15,ስኳር:.008', h6: 'ቸኮሌት:.03,ወተት:.25', h7: 'ቡና:.018,ወተት:.08,ካራሜል:.02', h8: 'ቡና:.018,ወተት:.2,ካራሜል:.025', h9: 'ሻይ ቅጠል:.003,ስኳር:.01', h10: 'ሻይ ቅጠል:.003,ስኳር:.01,ዝንጅብል:.01', h11: 'ሻይ ቅጠል:.003,ስኳር:.01,ፍራፍሬ:.05', h12: 'ሻይ ቅጠል:.003,ስኳር:.01,ፍራፍሬ:.05', h13: 'ሻይ ቅጠል:.003,ስኳር:.01', h14: 'ሻይ ቅጠል:.003,ስኳር:.01', h15: 'ሻይ ቅጠል:.003,ስኳር:.01', h16: 'ሻይ ቅጠል:.003,ስኳር:.01,ሎሚ:.25', h17: 'ሻይ ቅጠል:.003,ቡና:.008,ስኳር:.01', h18: 'ሻይ ቅጠል:.003,ስኳር:.01', h19: 'ሻይ ቅጠል:.003,ስኳር:.01', h20: 'ሻይ ቅጠል:.004,ስኳር:.01,ወተት:.1',
   c1: 'ፍራፍሬ:.25,ስኳር:.01', c2: 'ሙዝ:.15,ወተት:.2', c3: 'ፍራፍሬ:.2,ወተት:.15', c4: 'ቡና:.018,ወተት:.2,ስኳር:.008', c5: 'ቡና:.018,ወተት:.1,ስኳር:.008', c6: 'ሻይ ቅጠል:.004,ስኳር:.015,ሎሚ:.25', c7: 'ሎሚ:.5,ስኳር:.02,ፍራፍሬ:.05', c8: 'ሎሚ:.5,ስኳር:.02', c9: 'ሎሚ:.5,ስኳር:.02', c10: 'አምቦ ውሃ:1', c11: 'ለስላሳ መጠጥ:1', c12: 'ውሃ 1L:1', c13: 'ውሃ 0.5L:1', c14: 'ብስኩት:1',
   x1: 'እንጀራ:1', x2: 'ዳቦ:1', x3: 'ማዮኔዝ:.03', x4: 'ማዮኔዝ:.03,በርበሬ:.005', x5: 'ቺዝ:.03', x6: 'ስጋ:.05', x7: 'እንቁላል:1', x8: 'ድንች:.15,ዘይት:.04' });
-function starterCard() {
-  const u = untrackedItems().length; if (!u) return '';
-  return card('📥 መነሻ ስብስብ (ግምታዊ)', `<p class="text-xs mb-2">ለ<b>${u}</b> ምርቶች አዘገጃጀት የለም። አንድ ቁልፍ፦ <b>${STARTER_ING.length} ጥሬ ዕቃዎችን</b> (ክምችታቸው 0) እና ለእነዚህ ምርቶች <b>የተገመተ አዘገጃጀት</b> ይጨምራል።</p>
-  <p class="text-[11px] text-amber-800 bg-[#fdf4df] rounded-xl px-3 py-2 mb-2">⚠️ መጠኖቹ የእኔ ግምት ናቸው፣ ከካፌው ሼፍ ጋር ማረጋገጥ ያስፈልጋል። የገቡት ሁሉ "⚠️ ግምት" ተብለው ምልክት ይደረግባቸዋል፤ ሲያስተካክሉ እና ሲያስቀምጡ ምልክቱ ይጠፋል። አስቀድሞ ያስገቡትን ምንም አይነካም።</p>
-  <button onclick="invSeedStarter()" class="brand-gradient text-white text-xs font-extrabold px-4 py-2 rounded-xl">📥 መነሻ ስብስብ ጫን</button>`);
-}
-const _ac3 = availCard; availCard = function () { return starterCard() + _ac3(); };
+function starterCard() { return ''; }
 async function invSeedStarter() {
   if (!(await dkConfirm('መነሻ ስብስብ ይጫን? (ያሉ ዕቃዎች እና አዘገጃጀቶች አይነኩም)'))) return;
   requireEmployee(async () => {
