@@ -3639,7 +3639,7 @@ function publishMirrors() {
   (sharedState.alerts || []).forEach(a => { if (a.isCall && a.seen && !pubCache['cs_' + a.id]) { pubCache['cs_' + a.id] = 1; upd['call_status/' + a.id] = true; } });
   if (isStaffUser(authUser)) {
     const cfg = JSON.stringify({ hiddenItemIds: sharedState.hiddenItemIds || [], houseSpecial: sharedState.houseSpecial || DEFAULT_HOUSE_SPECIAL, itemImages: sharedState.itemImages || {}, deliveryFee: getDeliveryFee(), extraPrices: sharedState.extraPrices || {}, paymentAccounts: getPaymentAccounts(), avail: window._avail || {} });
-    if (pubCache.cfg !== cfg) { pubCache.cfg = cfg; upd['public_config'] = JSON.parse(cfg); }
+    if (pubCache.cfg !== cfg) { pubCache.cfg = cfg; const _cfgObj = JSON.parse(cfg); Object.keys(_cfgObj).forEach(k => { upd['public_config/' + k] = _cfgObj[k]; }); } // per-field update: never wipes public_config/campaigns
   }
   if (Object.keys(upd).length) db.ref().update(upd).catch(e => { console.error('publish failed', e); pubCache = {}; });
 }
@@ -10906,7 +10906,18 @@ const $=id=>document.getElementById(id);
 const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const NA=a=>Array.isArray(a)?a:(a&&typeof a==='object'?Object.values(a):[]);
 const fmt=n=>Math.round(Number(n)||0).toLocaleString('en-US');
-function campaigns(){const hs=(typeof sharedState!=='undefined'&&sharedState.houseSpecial)||{};return NA(hs.campaigns).filter(c=>c&&c.id);}
+let cpList=null,cpSynced=false,cpSyncErr='';
+function campaigns(){
+  if(cpList)return cpList.filter(c=>c&&c.id);
+  const hs=(typeof sharedState!=='undefined'&&sharedState.houseSpecial)||{};return NA(hs.campaigns).filter(c=>c&&c.id);
+}
+function cpAttach(){
+  if(cpSynced||window._serverSyncAvailable||typeof db==='undefined'||!db)return;
+  try{
+    db.ref('public_config/campaigns').on('value',snap=>{cpList=NA(snap.val());cpSyncErr='';renderCampaignsAdmin();cpCustomerTick();},e=>{cpSyncErr=String(e&&(e.code||e.message)||e);});
+    cpSynced=true;
+  }catch(e){cpSyncErr=String(e&&e.message||e);}
+}
 function campState(c,now=Date.now()){if(!c.on)return 'off';if(now<c.startTs)return 'soon';if(now>c.endTs)return 'past';return 'live';}
 let cpErr='';
 function explainErr(e){
@@ -10920,6 +10931,15 @@ function explainErr(e){
 async function saveCampaigns(list){
   if(!window._serverSyncAvailable&&typeof isStaffUser==='function'&&!isStaffUser(typeof authUser!=='undefined'?authUser:null)){
     cpErr='በባለቤቱ Gmail (teshaletayealemu@gmail.com) አልገቡም። ከላይ "በ Google ግባ" ን ተጠቅመው ይግቡ፣ ከዚያ እንደገና ያስቀምጡ።';return {ok:false,error:'not-owner'};
+  }
+  if(!window._serverSyncAvailable&&typeof db!=='undefined'&&db){ // direct, small write: does not depend on the big shared-state rules
+    try{
+      await db.ref('public_config/campaigns').set(list.length?list:null);
+      cpList=list.slice();cpErr='';return {ok:true};
+    }catch(e){
+      cpErr=explainErr(e&&(e.code||e.message))+'\n(ቴክኒካዊ መልዕክት: '+String(e&&(e.code||e.message)).slice(0,200)+' — ቦታ: public_config/campaigns)';
+      return {ok:false,error:String(e&&(e.code||e.message))};
+    }
   }
   const base=typeof DEFAULT_HOUSE_SPECIAL!=='undefined'?DEFAULT_HOUSE_SPECIAL:{},prevHs=sharedState.houseSpecial,prev=campaigns();
   const hs=sharedState.houseSpecial=Object.assign({},base,prevHs||{});hs.campaigns=list;
@@ -11122,8 +11142,9 @@ function renderAdvisor(){
 }
 function advCreate(i){const a=(window.__advActs||[])[i];if(a&&a.pre){const n=Date.now();cpNew(Object.assign({startTs:n,endTs:n+7*864e5},a.pre));}}
 function advHoliday(i){const h=(window.__holActs||[])[i];if(!h)return;const d0=new Date(h.date.getFullYear(),h.date.getMonth(),h.date.getDate());cpNew({title:h.title,msg:h.msg,anim:h.anim,theme:h.theme,startTs:Math.max(Date.now(),d0.getTime()-3*864e5),endTs:d0.getTime()+36*36e5});}
-Object.assign(window,{cpClearErr,cpNew,cpEditId,cpCancel,cpSave,cpDel,cpToggle,cpPreview,renderCampaignsAdmin,refreshAdvisor,advCreate,advHoliday,cpCustomerTick,__smart:{holidaysBetween,advAnalyze,advRecs,campState,inLent,gToEC,ecToG,easterOrthodox}});
+Object.assign(window,{cpAttach,cpClearErr,cpNew,cpEditId,cpCancel,cpSave,cpDel,cpToggle,cpPreview,renderCampaignsAdmin,refreshAdvisor,advCreate,advHoliday,cpCustomerTick,__smart:{holidaysBetween,advAnalyze,advRecs,campState,inLent,gToEC,ecToG,easterOrthodox}});
 setInterval(cpCustomerTick,20000);setTimeout(cpCustomerTick,2500);
+setInterval(cpAttach,1500);cpAttach();
 
 })();
 </script>
