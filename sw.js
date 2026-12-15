@@ -1,7 +1,8 @@
 /* Darik Coffee & Darik Delivery Progressive Web App Service Worker */
-const CACHE_NAME = 'darik-pwa-v3';
+const CACHE_NAME = 'darik-pwa-v4';
 const PRECACHE_URLS = [
   './',
+  './qrcode.js',
   './manifest.webmanifest',
   './delivery.webmanifest',
   './icon.svg',

@@ -40,6 +40,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="./qrcode.js"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Baloo+2:wght@800&family=Noto+Sans+Ethiopic:wght@400;500;600;700;800&family=Noto+Serif+Ethiopic:wght@600;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Poppins:wght@500;600;700&display=swap');
 body {
@@ -60,6 +61,38 @@ body {
     }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    /* Print-only mode for All-Tables QR Studio (A4 2x2 table tent sheet) */
+    #dk-qr-print-sheet { display: none; }
+    @media print {
+      body.dk-printing-qrs > *:not(#dk-qr-print-sheet) { display: none !important; }
+      body.dk-printing-qrs { background: #ffffff !important; margin: 0 !important; padding: 0 !important; }
+      body.dk-printing-qrs #dk-qr-print-sheet {
+        display: block !important;
+        width: 100%;
+        color: #211510;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      .dk-qr-print-page {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 12mm;
+        padding: 8mm;
+        page-break-after: always;
+        break-after: page;
+        box-sizing: border-box;
+      }
+      .dk-qr-print-page:last-child { page-break-after: auto; break-after: auto; }
+      .dk-qr-print-card {
+        border: 1.5pt dashed #c8a24a;
+        border-radius: 14pt;
+        overflow: hidden;
+        background: #fbf7f0 !important;
+        text-align: center;
+        page-break-inside: avoid;
+        break-inside: avoid;
+      }
+    }
   </style>
 
   <meta name="description" content="ዳሪክ ቡና (Darik Coffee) — Interactive menu showcase, QR ordering, Kitchen &amp; Barista KDS, Cashier POS, and loyalty rewards." />
@@ -1874,6 +1907,9 @@ body {
         <button type="button" role="tab" id="cashier-tab-reports" onclick="setCashierSubTab('reports')" class="dk-cashier-tab">
           <span>📊 ሪፖርት እና ሰራተኞች</span>
         </button>
+        <button type="button" role="tab" id="cashier-tab-qr" onclick="setCashierSubTab('qr')" class="dk-cashier-tab">
+          <span>📱 QR ኮዶች (1–20)</span>
+        </button>
       </div>
 
       <!-- PANE 1: TABLES & ALERTS (Default Floor Operations) -->
@@ -2162,6 +2198,58 @@ body {
           </div>
         </div>
       </div>
+
+      <!-- PANE 6: ALL-TABLES QR CODE STUDIO (Tables 1-20, Takeaway & Delivery) -->
+      <div id="cashier-pane-qr" class="cashier-pane hidden space-y-5">
+        <div class="bg-white rounded-3xl p-4 sm:p-6 shadow-sm space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 class="text-lg sm:text-xl font-extrabold text-emerald-950">📱 የሁሉም ጠረጴዛዎች QR ኮድ ማዘጋጃ (Tables 1–20)</h3>
+              <p class="text-xs text-emerald-700 mt-0.5">እያንዳንዱ ጠረጴዛ የራሱ QR ኮድ አለው — ደንበኛው ስካን ሲያደርግ በቀጥታ የጠረጴዛው ቁጥር ተመርጦ ሜኑ ይከፈትለታል።</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="printAllTableQrs()" class="brand-gradient text-white text-xs sm:text-sm font-extrabold px-4 py-2.5 rounded-xl shadow hover:opacity-95 whitespace-nowrap">
+                🖨️ ሁሉንም ፕሪንት አድርግ (A4)
+              </button>
+              <button type="button" onclick="downloadAllTableQrsHtml()" class="bg-[#f5ede0] hover:bg-[#ebdecb] text-emerald-950 text-xs sm:text-sm font-extrabold px-4 py-2.5 rounded-xl border border-[#e6cfa9] whitespace-nowrap">
+                ⬇️ የፕሪንት ፋይል አውርድ (ሁሉም 20)
+              </button>
+            </div>
+          </div>
+
+          <!-- Base URL & Table Count Controls -->
+          <div class="bg-[#fbf6ee] border border-[#e6cfa9] rounded-2xl p-3.5 sm:p-4 space-y-3">
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              <div class="md:col-span-8">
+                <label for="qr-base-url-input" class="block text-xs font-extrabold text-emerald-950 mb-1">🌐 የድረ-ገጹ ዋና ሊንክ (Base URL — GitHub Pages ወይም ዋና አድራሻ)</label>
+                <div class="flex gap-2">
+                  <input id="qr-base-url-input" type="url" placeholder="https://example.com/" class="flex-1 min-w-0 bg-white border border-[#d5b077] rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-emerald-950 focus:outline-none focus:ring-2 focus:ring-[#a87333]" />
+                  <button type="button" onclick="applyQrBaseUrl()" class="brand-gradient text-white text-xs font-extrabold px-3.5 py-2 rounded-xl whitespace-nowrap">✓ አድስ</button>
+                  <button type="button" onclick="resetQrBaseUrl()" class="bg-white hover:bg-[#f5ede0] text-emerald-900 border border-[#d5b077] text-xs font-bold px-3 py-2 rounded-xl whitespace-nowrap" title="የአሁኑን ሊንክ ተጠቀም">↺ አሁን ያለው</button>
+                </div>
+                <p class="text-[11px] text-emerald-700 mt-1">ፕሪንት ከማድረግዎ በፊት ደንበኞች የሚከፍቱት ቋሚ ሊንክ (ለምሳሌ የ GitHub Pages አድራሻዎ) እዚህ መግባቱን ያረጋግጡ።</p>
+              </div>
+              <div class="md:col-span-4">
+                <label for="qr-table-count-input" class="block text-xs font-extrabold text-emerald-950 mb-1">🪑 የጠረጴዛ ብዛት (1 – 50)</label>
+                <div class="flex items-center gap-2">
+                  <input id="qr-table-count-input" type="number" min="1" max="50" value="20" onchange="updateQrTableCount(this.value)" class="w-24 bg-white border border-[#d5b077] rounded-xl px-3 py-2 text-sm font-extrabold text-emerald-950 text-center" />
+                  <span id="qr-total-summary" class="text-xs font-extrabold text-emerald-800">20 ጠረጴዛዎች + Takeaway + ዲሊቨሪ</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Filter Bar -->
+            <div class="flex flex-wrap items-center gap-2 pt-1 border-t border-[#e6cfa9]/70">
+              <button type="button" data-qr-filter="all" onclick="setQrStudioFilter('all')" class="qr-filter-btn bg-emerald-950 text-white text-xs font-extrabold px-3.5 py-1.5 rounded-xl">ሁሉም (All)</button>
+              <button type="button" data-qr-filter="tables" onclick="setQrStudioFilter('tables')" class="qr-filter-btn bg-white text-emerald-900 border border-[#e6cfa9] text-xs font-extrabold px-3.5 py-1.5 rounded-xl">🪑 ጠረጴዛዎች ብቻ (1–20)</button>
+              <button type="button" data-qr-filter="special" onclick="setQrStudioFilter('special')" class="qr-filter-btn bg-white text-emerald-900 border border-[#e6cfa9] text-xs font-extrabold px-3.5 py-1.5 rounded-xl">🛍️ Takeaway እና 🛵 ዲሊቨሪ</button>
+            </div>
+          </div>
+
+          <!-- QR Cards Preview Grid -->
+          <div id="qr-cards-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"></div>
+        </div>
+      </div>
     </section>
 
   </main>
@@ -2420,7 +2508,35 @@ body {
         <button onclick="toggleModal('modal-urls', false)" class="w-8 h-8 rounded-full bg-[#f5ede0] font-bold text-emerald-950 flex items-center justify-center">✕</button>
       </div>
       <p class="text-xs text-emerald-800">እነዚህን ሊንኮች በየራሳቸው መሳሪያ ላይ ሲከፍቱ ሌሎቹ ታቦች ተደብቀው የራሳቸው ገጽ ብቻ ይታያል፦</p>
+      <button type="button" onclick="openAllTablesQrStudio()" class="w-full brand-gradient text-white font-extrabold text-xs sm:text-sm py-3 px-4 rounded-2xl shadow flex items-center justify-center gap-2 hover:opacity-95">
+        <span>📱</span>
+        <span>የሁሉም ጠረጴዛዎች QR ኮዶች (1–20) ክፈት / ፕሪንት አድርግ</span>
+      </button>
       <div id="role-urls-container" class="space-y-2 text-xs"></div>
+    </div>
+  </div>
+
+  <!-- 6b. Fullscreen QR Zoom Modal -->
+  <div id="modal-qr-zoom" onclick="if(event.target===this)toggleModal('modal-qr-zoom', false)" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-[85] flex items-center justify-center p-4">
+    <div class="bg-[#fbf7f0] rounded-3xl max-w-sm w-full overflow-hidden shadow-2xl border-2 border-[#c8a24a] text-center">
+      <div class="brand-gradient text-white px-5 py-4 flex items-center justify-between">
+        <div class="text-left">
+          <p class="text-[11px] font-bold text-[#e6cfa9] tracking-widest uppercase">DARIK COFFEE · ዳሪክ ቡና</p>
+          <h3 id="qr-zoom-title" class="font-extrabold text-lg">ጠረጴዛ #1</h3>
+        </div>
+        <button type="button" onclick="toggleModal('modal-qr-zoom', false)" class="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white font-black flex items-center justify-center">✕</button>
+      </div>
+      <div class="p-6 space-y-4">
+        <div id="qr-zoom-svg" class="bg-white rounded-2xl p-4 shadow-inner border border-[#e6cfa9] inline-block mx-auto"></div>
+        <div>
+          <p id="qr-zoom-sub" class="text-sm font-extrabold text-emerald-950">ስካን አድርገው ይዘዙ · Scan to Order</p>
+          <p id="qr-zoom-url" class="text-[11px] text-emerald-700 break-all mt-1 font-mono"></p>
+        </div>
+        <div class="flex gap-2">
+          <button type="button" id="qr-zoom-dl" class="flex-1 brand-gradient text-white font-extrabold text-xs py-2.5 rounded-xl shadow">⬇️ PNG አውርድ</button>
+          <button type="button" id="qr-zoom-copy" class="flex-1 bg-[#f5ede0] hover:bg-[#ebdecb] text-emerald-950 font-extrabold text-xs py-2.5 rounded-xl border border-[#e6cfa9]">📋 ሊንክ ቅዳ</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -5879,7 +5995,7 @@ let currentCashierSubTab = (function () {
 })();
 
 function applyCashierSubTabDom(tabKey) {
-  const valid = ['tables', 'pos', 'delivery', 'menu', 'reports'];
+  const valid = ['tables', 'pos', 'delivery', 'menu', 'reports', 'qr'];
   if (!valid.includes(tabKey)) tabKey = 'tables';
   valid.forEach(k => {
     const pane = document.getElementById(`cashier-pane-${k}`);
@@ -5898,6 +6014,7 @@ function setCashierSubTab(tabKey) {
   const changed = currentCashierSubTab !== next;
   currentCashierSubTab = next;
   try { sessionStorage.setItem('darik_cashier_subtab', next); } catch (e) {}
+  if (next === 'qr' && typeof window.renderTableQrStudio === 'function') window.renderTableQrStudio();
   if (changed && currentTab === 'cashier') {
     renderCashierView();
     if (next === 'reports' && typeof renderDashboard === 'function') renderDashboard(true);
@@ -6455,9 +6572,14 @@ function openCashierTableModal(tableNum) {
     body.innerHTML = `
       <div class="text-center py-6 space-y-3">
         <p class="text-emerald-800 font-extrabold text-base">ይህ ጠረጴዛ በአሁኑ ሰዓት ነጻ (Free) ነው።</p>
-        <button onclick="toggleModal('modal-table-detail', false); document.getElementById('walkin-table-input').value='${tableNum}'; scrollToWalkinPOS();" class="brand-gradient text-white font-extrabold px-5 py-2.5 rounded-xl text-sm shadow">
-          ➕ ለዚህ ጠረጴዛ ትዕዛዝ መዝግብ (POS)
-        </button>
+        <div class="flex flex-wrap justify-center gap-2">
+          <button onclick="toggleModal('modal-table-detail', false); document.getElementById('walkin-table-input').value='${tableNum}'; scrollToWalkinPOS();" class="brand-gradient text-white font-extrabold px-5 py-2.5 rounded-xl text-sm shadow">
+            ➕ ለዚህ ጠረጴዛ ትዕዛዝ መዝግብ (POS)
+          </button>
+          <button onclick="downloadTableQrPng('table-${tableNum}')" class="bg-[#f5ede0] hover:bg-[#ebdecb] text-emerald-950 font-extrabold px-4 py-2.5 rounded-xl text-sm border border-[#e6cfa9]">
+            📱 QR ኮድ አውርድ (PNG)
+          </button>
+        </div>
       </div>
     `;
   } else {
@@ -12538,6 +12660,479 @@ img,video{max-width:100%}
   // Auto-init nav active state & render if already on delivery view
   if (typeof currentTab !== 'undefined' && currentTab === 'delivery') {
     daSwitchPanel('menu');
+  }
+})();
+</script>
+<script id="dk-qr-studio-js">
+/* ===== Darik Coffee All-Tables QR Code Studio (Tables 1-20, Takeaway & Delivery) ===== */
+(function () {
+  'use strict';
+  const QR_BASE_KEY = 'darik_qr_base_url_v1';
+  const QR_COUNT_KEY = 'darik_qr_table_count_v1';
+  let qrFilter = 'all';
+
+  function defaultBaseUrl() {
+    try {
+      const cleanPath = window.location.pathname.replace(/\/index\.html$/i, '/').replace(/\/delivery(\.html)?$/i, '/');
+      return window.location.origin + (cleanPath.endsWith('/') ? cleanPath : cleanPath + '/');
+    } catch (e) {
+      return window.location.href.split('?')[0];
+    }
+  }
+
+  function normalizeBaseUrl(raw) {
+    let u = String(raw || '').trim();
+    if (!u) return defaultBaseUrl();
+    if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+    u = u.split('#')[0].split('?')[0];
+    if (/\/index\.html$/i.test(u)) u = u.replace(/\/index\.html$/i, '/');
+    if (!u.endsWith('/')) u += '/';
+    return u;
+  }
+
+  function getQrBaseUrl() {
+    try {
+      const saved = localStorage.getItem(QR_BASE_KEY);
+      if (saved && saved.trim()) return normalizeBaseUrl(saved);
+    } catch (e) {}
+    return defaultBaseUrl();
+  }
+
+  function getQrTableCount() {
+    try {
+      const n = parseInt(localStorage.getItem(QR_COUNT_KEY) || '', 10);
+      if (n >= 1 && n <= 50) return n;
+    } catch (e) {}
+    return (typeof CAFE_TABLES !== 'undefined' && Array.isArray(CAFE_TABLES) && CAFE_TABLES.length) ? CAFE_TABLES.length : 20;
+  }
+
+  function getQrEntries(filterMode) {
+    const base = getQrBaseUrl();
+    const count = getQrTableCount();
+    const entries = [];
+    const mode = filterMode || qrFilter || 'all';
+    if (mode === 'all' || mode === 'tables') {
+      for (let i = 1; i <= count; i++) {
+        const padded = String(i).padStart(2, '0');
+        entries.push({
+          key: 'table-' + i,
+          kind: 'table',
+          num: i,
+          titleAm: 'ጠረጴዛ #' + i,
+          titleEn: 'TABLE ' + i,
+          badge: '#' + padded,
+          subAm: 'ስካን አድርገው ከጠረጴዛዎ ይዘዙ',
+          subEn: 'Scan to browse menu & order',
+          filename: 'Darik-Table-' + padded + '-QR.png',
+          url: base + '?role=customer&table=' + i
+        });
+      }
+    }
+    if (mode === 'all' || mode === 'special') {
+      entries.push({
+        key: 'takeaway',
+        kind: 'special',
+        titleAm: 'Takeaway (ይዞ መሄጃ)',
+        titleEn: 'TAKEAWAY ORDER',
+        badge: 'TAKEAWAY',
+        subAm: 'ስካን አድርገው Takeaway ይዘዙ',
+        subEn: 'Scan to order for pickup',
+        filename: 'Darik-Takeaway-QR.png',
+        url: base + '?role=customer&table=Takeaway'
+      });
+      entries.push({
+        key: 'delivery',
+        kind: 'special',
+        titleAm: 'ዳሪክ ዲሊቨሪ አፕ',
+        titleEn: 'HOME DELIVERY APP',
+        badge: 'DELIVERY',
+        subAm: 'ስካን አድርገው ወደ ቤትዎ ይዘዙ',
+        subEn: 'Scan for Darik Delivery App',
+        filename: 'Darik-Delivery-App-QR.png',
+        url: base + '?role=delivery'
+      });
+    }
+    return entries;
+  }
+
+  function makeQrMatrix(text) {
+    if (typeof window.qrcode !== 'function') return null;
+    const qr = window.qrcode(0, 'M');
+    qr.addData(String(text || ''), 'Byte');
+    qr.make();
+    return qr;
+  }
+
+  function qrToSvg(text, pxSize) {
+    const qr = makeQrMatrix(text);
+    if (!qr) return '<div class="p-4 text-xs font-bold text-red-700">QR library loading...</div>';
+    const count = qr.getModuleCount();
+    const quiet = 4;
+    const total = count + quiet * 2;
+    let d = '';
+    for (let r = 0; r < count; r++) {
+      for (let c = 0; c < count; c++) {
+        if (qr.isDark(r, c)) {
+          d += 'M' + (c + quiet) + ',' + (r + quiet) + 'h1v1h-1z';
+        }
+      }
+    }
+    const sz = pxSize || 190;
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + sz + '" height="' + sz + '" viewBox="0 0 ' + total + ' ' + total + '" shape-rendering="crispEdges" role="img" aria-label="QR Code">' +
+      '<rect width="100%" height="100%" fill="#ffffff"/>' +
+      '<path d="' + d + '" fill="#211510"/>' +
+      '</svg>';
+  }
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function findEntry(key) {
+    return getQrEntries('all').find(e => e.key === key) || null;
+  }
+
+  window.renderTableQrStudio = function () {
+    const grid = document.getElementById('qr-cards-grid');
+    if (!grid) return;
+    const inp = document.getElementById('qr-base-url-input');
+    if (inp && document.activeElement !== inp) inp.value = getQrBaseUrl();
+    const cntInp = document.getElementById('qr-table-count-input');
+    const count = getQrTableCount();
+    if (cntInp && document.activeElement !== cntInp) cntInp.value = String(count);
+    const sumEl = document.getElementById('qr-total-summary');
+    if (sumEl) sumEl.textContent = count + ' ጠረጴዛዎች + Takeaway + ዲሊቨሪ';
+
+    document.querySelectorAll('.qr-filter-btn').forEach(btn => {
+      const active = btn.getAttribute('data-qr-filter') === qrFilter;
+      btn.className = 'qr-filter-btn text-xs font-extrabold px-3.5 py-1.5 rounded-xl ' + (active
+        ? 'bg-emerald-950 text-white shadow-sm'
+        : 'bg-white text-emerald-900 border border-[#e6cfa9] hover:bg-[#f5ede0]');
+    });
+
+    const entries = getQrEntries(qrFilter);
+    grid.innerHTML = entries.map(item => `
+      <div class="bg-[#fbf7f0] rounded-3xl border border-[#e6cfa9] shadow-sm overflow-hidden flex flex-col justify-between hover:shadow-md transition">
+        <div class="brand-gradient text-white px-4 py-3 text-center">
+          <p class="text-[10px] font-bold tracking-[0.2em] text-[#e6cfa9] uppercase">DARIK COFFEE · ዳሪክ ቡና</p>
+          <h4 class="text-lg font-extrabold mt-0.5">${esc(item.titleAm)}</h4>
+          <p class="text-[11px] font-bold text-amber-200/90">${esc(item.titleEn)}</p>
+        </div>
+        <div class="p-4 flex flex-col items-center text-center gap-2.5 flex-1">
+          <div onclick="openQrZoom('${esc(item.key)}')" class="bg-white p-2.5 rounded-2xl border border-[#e6cfa9] shadow-inner cursor-pointer hover:scale-[1.02] transition" title="ለማጉላት ይንኩ">
+            ${qrToSvg(item.url, 176)}
+          </div>
+          <div>
+            <p class="text-xs font-extrabold text-emerald-950">${esc(item.subAm)}</p>
+            <p class="text-[10px] font-semibold text-emerald-700">${esc(item.subEn)}</p>
+          </div>
+          <p class="text-[10px] font-mono text-emerald-800/75 bg-[#f3e7d3]/70 rounded-lg px-2 py-1 w-full truncate" title="${esc(item.url)}">${esc(item.url)}</p>
+        </div>
+        <div class="px-3 pb-3 pt-1 grid grid-cols-3 gap-1.5">
+          <button type="button" onclick="downloadTableQrPng('${esc(item.key)}')" class="brand-gradient text-white text-[11px] font-extrabold py-2 rounded-xl shadow-sm hover:opacity-95">⬇️ PNG</button>
+          <button type="button" onclick="copyTableQrUrl('${esc(item.key)}')" class="bg-white hover:bg-[#f5ede0] text-emerald-950 border border-[#e6cfa9] text-[11px] font-extrabold py-2 rounded-xl">📋 ሊንክ</button>
+          <button type="button" onclick="openQrZoom('${esc(item.key)}')" class="bg-white hover:bg-[#f5ede0] text-emerald-950 border border-[#e6cfa9] text-[11px] font-extrabold py-2 rounded-xl">🔍 ትልቅ</button>
+        </div>
+      </div>
+    `).join('');
+  };
+
+  window.setQrStudioFilter = function (mode) {
+    qrFilter = mode || 'all';
+    window.renderTableQrStudio();
+  };
+
+  window.applyQrBaseUrl = function () {
+    const inp = document.getElementById('qr-base-url-input');
+    const clean = normalizeBaseUrl(inp ? inp.value : '');
+    try { localStorage.setItem(QR_BASE_KEY, clean); } catch (e) {}
+    if (inp) inp.value = clean;
+    window.renderTableQrStudio();
+    if (typeof showToast === 'function') showToast('✅ ሁሉም QR ኮዶች በአዲሱ ሊንክ ታድሰዋል!');
+  };
+
+  window.resetQrBaseUrl = function () {
+    try { localStorage.removeItem(QR_BASE_KEY); } catch (e) {}
+    const inp = document.getElementById('qr-base-url-input');
+    if (inp) inp.value = defaultBaseUrl();
+    window.renderTableQrStudio();
+    if (typeof showToast === 'function') showToast('↺ ወደ አሁኑ ሊንክ ተመልሷል');
+  };
+
+  window.updateQrTableCount = function (val) {
+    const n = Math.max(1, Math.min(50, parseInt(val, 10) || 20));
+    try { localStorage.setItem(QR_COUNT_KEY, String(n)); } catch (e) {}
+    window.renderTableQrStudio();
+  };
+
+  window.copyTableQrUrl = function (key) {
+    const item = findEntry(key);
+    if (!item) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(item.url).then(() => {
+        if (typeof showToast === 'function') showToast('📋 የ' + item.titleAm + ' ሊንክ ተቀድቷል!');
+      }).catch(() => {});
+    }
+  };
+
+  window.openQrZoom = function (key) {
+    const item = findEntry(key);
+    if (!item) return;
+    const t = document.getElementById('qr-zoom-title');
+    const s = document.getElementById('qr-zoom-sub');
+    const u = document.getElementById('qr-zoom-url');
+    const box = document.getElementById('qr-zoom-svg');
+    const dl = document.getElementById('qr-zoom-dl');
+    const cp = document.getElementById('qr-zoom-copy');
+    if (t) t.textContent = item.titleAm + ' · ' + item.titleEn;
+    if (s) s.textContent = item.subAm + ' · ' + item.subEn;
+    if (u) u.textContent = item.url;
+    if (box) box.innerHTML = qrToSvg(item.url, 248);
+    if (dl) dl.onclick = () => window.downloadTableQrPng(item.key);
+    if (cp) cp.onclick = () => window.copyTableQrUrl(item.key);
+    if (typeof toggleModal === 'function') toggleModal('modal-qr-zoom', true);
+  };
+
+  window.openAllTablesQrStudio = function () {
+    if (typeof toggleModal === 'function') toggleModal('modal-urls', false);
+    if (typeof switchTab === 'function') switchTab('cashier');
+    if (typeof setCashierSubTab === 'function') setCashierSubTab('qr');
+    setTimeout(() => window.renderTableQrStudio(), 60);
+  };
+
+  function drawRoundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  window.downloadTableQrPng = function (key) {
+    const item = findEntry(key);
+    if (!item) return;
+    const qr = makeQrMatrix(item.url);
+    if (!qr) {
+      if (typeof showToast === 'function') showToast('⚠️ QR ጀነሬተር አልተጫነም — ገጹን ያድሱ');
+      return;
+    }
+    try {
+      const W = 900, H = 1260;
+      const cv = document.createElement('canvas');
+      cv.width = W; cv.height = H;
+      const ctx = cv.getContext('2d');
+
+      // Warm cream card background
+      ctx.fillStyle = '#fbf7f0';
+      ctx.fillRect(0, 0, W, H);
+
+      // Outer coffee-gold frame
+      ctx.strokeStyle = '#c8a24a';
+      ctx.lineWidth = 10;
+      drawRoundRect(ctx, 24, 24, W - 48, H - 48, 42);
+      ctx.stroke();
+
+      // Top espresso header band
+      ctx.save();
+      drawRoundRect(ctx, 29, 29, W - 58, 220, 36);
+      ctx.clip();
+      const grad = ctx.createLinearGradient(0, 29, W, 249);
+      grad.addColorStop(0, '#3a2a20');
+      grad.addColorStop(1, '#1c1410');
+      ctx.fillStyle = grad;
+      ctx.fillRect(29, 29, W - 58, 220);
+      ctx.restore();
+
+      // Gold bar under header
+      ctx.fillStyle = '#c8a24a';
+      ctx.fillRect(29, 242, W - 58, 8);
+
+      // Brand title
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#f3e7d3';
+      ctx.font = '800 54px "Noto Sans Ethiopic", "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('ዳሪክ ቡና', W / 2, 122);
+      ctx.fillStyle = '#e6cfa9';
+      ctx.font = '700 26px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('DARIK COFFEE  ·  DIGITAL MENU', W / 2, 174);
+      ctx.fillStyle = '#d5b077';
+      ctx.font = '600 22px "Noto Sans Ethiopic", sans-serif';
+      ctx.fillText('ፈጣን የQR ትዕዛዝ አገልግሎት', W / 2, 218);
+
+      // Pure white QR container
+      const boxSize = 620;
+      const boxX = (W - boxSize) / 2;
+      const boxY = 296;
+      ctx.fillStyle = '#ffffff';
+      drawRoundRect(ctx, boxX, boxY, boxSize, boxSize, 34);
+      ctx.fill();
+      ctx.strokeStyle = '#e6cfa9';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      // Crisp pixel-aligned QR code with generous quiet zone
+      const count = qr.getModuleCount();
+      const quiet = 4;
+      const total = count + quiet * 2;
+      const cell = Math.floor((boxSize - 40) / total);
+      const qrPx = cell * total;
+      const startX = Math.floor((W - qrPx) / 2);
+      const startY = Math.floor(boxY + (boxSize - qrPx) / 2);
+      ctx.fillStyle = '#211510';
+      for (let r = 0; r < count; r++) {
+        for (let c = 0; c < count; c++) {
+          if (qr.isDark(r, c)) {
+            ctx.fillRect(startX + (c + quiet) * cell, startY + (r + quiet) * cell, cell, cell);
+          }
+        }
+      }
+
+      // Table Number Pill Badge
+      ctx.fillStyle = '#211510';
+      drawRoundRect(ctx, 140, 956, W - 280, 108, 28);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 50px "Noto Sans Ethiopic", "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(item.titleAm, W / 2, 1026);
+
+      // Scan instruction
+      ctx.fillStyle = '#3f271a';
+      ctx.font = '800 30px "Noto Sans Ethiopic", "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(item.subAm, W / 2, 1122);
+      ctx.fillStyle = '#8c5a28';
+      ctx.font = '700 22px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(item.titleEn + '  ·  ' + item.subEn, W / 2, 1164);
+
+      // Clean URL footer
+      ctx.fillStyle = '#704421';
+      ctx.font = '600 17px monospace';
+      const shortUrl = item.url.length > 62 ? item.url.slice(0, 59) + '...' : item.url;
+      ctx.fillText(shortUrl, W / 2, 1212);
+
+      const a = document.createElement('a');
+      a.href = cv.toDataURL('image/png');
+      a.download = item.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      if (typeof showToast === 'function') showToast('⬇️ ' + item.titleAm + ' QR ፎቶ (' + item.filename + ') ወርዷል!');
+    } catch (e) {
+      console.error(e);
+      if (typeof showToast === 'function') showToast('⚠️ PNG ማውረድ አልተቻለም');
+    }
+  };
+
+  function buildPrintPagesHtml(entries) {
+    const pages = [];
+    for (let i = 0; i < entries.length; i += 4) {
+      const slice = entries.slice(i, i + 4);
+      pages.push(
+        '<div class="dk-qr-print-page">' +
+        slice.map(item => `
+          <div class="dk-qr-print-card">
+            <div style="background:#211510;color:#fff;padding:12pt 10pt 10pt;border-bottom:3pt solid #c8a24a;">
+              <div style="font-size:15pt;font-weight:800;line-height:1.15;">ዳሪክ ቡና</div>
+              <div style="font-size:8pt;letter-spacing:2pt;color:#e6cfa9;margin-top:2pt;font-weight:700;">DARIK COFFEE · DIGITAL MENU</div>
+            </div>
+            <div style="padding:12pt 10pt 10pt;">
+              <div style="display:inline-block;background:#ffffff;padding:8pt;border-radius:10pt;border:1pt solid #e6cfa9;">
+                ${qrToSvg(item.url, 172)}
+              </div>
+              <div style="margin:10pt auto 6pt;display:inline-block;background:#211510;color:#ffffff;padding:5pt 18pt;border-radius:9pt;font-size:16pt;font-weight:800;">
+                ${esc(item.titleAm)}
+              </div>
+              <div style="font-size:10pt;font-weight:800;color:#3f271a;">${esc(item.subAm)}</div>
+              <div style="font-size:8.5pt;font-weight:700;color:#8c5a28;margin-top:2pt;">${esc(item.titleEn)} · Scan to Order</div>
+              <div style="font-size:7pt;color:#704421;margin-top:5pt;word-break:break-all;font-family:monospace;">${esc(item.url)}</div>
+            </div>
+          </div>
+        `).join('') +
+        '</div>'
+      );
+    }
+    return pages.join('');
+  }
+
+  window.printAllTableQrs = function () {
+    const entries = getQrEntries(qrFilter);
+    if (!entries.length) return;
+    let sheet = document.getElementById('dk-qr-print-sheet');
+    if (!sheet) {
+      sheet = document.createElement('div');
+      sheet.id = 'dk-qr-print-sheet';
+      document.body.appendChild(sheet);
+    }
+    sheet.innerHTML = buildPrintPagesHtml(entries);
+    document.body.classList.add('dk-printing-qrs');
+    const cleanup = () => {
+      document.body.classList.remove('dk-printing-qrs');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    setTimeout(() => {
+      window.print();
+      setTimeout(cleanup, 1500);
+    }, 120);
+  };
+
+  window.downloadAllTableQrsHtml = function () {
+    const entries = getQrEntries(qrFilter);
+    if (!entries.length) return;
+    const count = getQrTableCount();
+    const docHtml = `<!DOCTYPE html>
+<html lang="am">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ዳሪክ ቡና - የሁሉም ጠረጴዛዎች QR ኮዶች (1–${count})</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap');
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Plus Jakarta Sans', 'Noto Sans Ethiopic', sans-serif; background: #f3ece2; color: #211510; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .toolbar { position: sticky; top: 0; z-index: 10; background: #211510; color: #fff; padding: 12px 18px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+  .toolbar button { background: #c8a24a; color: #211510; border: 0; border-radius: 10px; padding: 10px 18px; font-weight: 800; font-size: 14px; cursor: pointer; }
+  .dk-qr-print-page { max-width: 210mm; margin: 16px auto; background: #fff; padding: 10mm; display: grid; grid-template-columns: repeat(2, 1fr); gap: 10mm; box-shadow: 0 6px 24px rgba(33,21,16,.12); page-break-after: always; break-after: page; }
+  .dk-qr-print-page:last-child { page-break-after: auto; break-after: auto; }
+  .dk-qr-print-card { border: 1.5pt dashed #c8a24a; border-radius: 14pt; overflow: hidden; background: #fbf7f0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
+  @page { size: A4 portrait; margin: 0; }
+  @media print {
+    body { background: #fff; }
+    .toolbar { display: none !important; }
+    .dk-qr-print-page { margin: 0; box-shadow: none; width: 210mm; min-height: 297mm; align-content: center; }
+  }
+  @media (max-width: 640px) {
+    .dk-qr-print-page { grid-template-columns: 1fr; padding: 14px; gap: 14px; }
+  }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <div>
+      <strong>ዳሪክ ቡና · የሁሉም ጠረጴዛዎች QR ኮዶች (${entries.length} ካርዶች)</strong>
+      <div style="font-size:12px;color:#e6cfa9;">A4 ወረቀት ላይ በአንድ ገጽ 4 ካርድ ሆኖ ለመቆረጥ ዝግጁ ነው</div>
+    </div>
+    <button onclick="window.print()">🖨️ ሁሉንም ፕሪንት አድርግ / Save as PDF</button>
+  </div>
+  ${buildPrintPagesHtml(entries)}
+</body>
+</html>`;
+    const blob = new Blob([docHtml], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'Darik-Coffee-All-Tables-QR-1-' + count + '.html';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    if (typeof showToast === 'function') showToast('⬇️ የሁሉም ጠረጴዛዎች QR ፕሪንት ፋይል ወርዷል — ከፍተው ፕሪንት ወይም PDF ያድርጉት!');
+  };
+
+  // Initial render if Cashier QR sub-tab was previously selected
+  if (typeof currentCashierSubTab !== 'undefined' && currentCashierSubTab === 'qr') {
+    window.renderTableQrStudio();
   }
 })();
 </script>
